@@ -63,7 +63,7 @@ async function setup() {
       body = JSON.stringify(options.json);
     } else if (options.bytes) {
       headers.set("content-type", options.type ?? XLSX);
-      body = options.bytes.slice().buffer as ArrayBuffer;
+      body = new Uint8Array(options.bytes).buffer;
     }
     return api.handle(new Request(`http://127.0.0.1${path}`, { method, headers, body }));
   };
@@ -175,7 +175,21 @@ test("end to end over HTTP: upload → changes only → approve → apply → ex
   assert.equal(target("総作業時間").status, "not_measured", "time reduction is never shown before it is measured");
   assert.deepEqual(report.expectedChanges.filter((e) => !e.detected), []);
 
-  const after = ((await (await call("GET", `${base()}/updates`)).json()) as { updates: UpdateSummaryView[] }).updates[0]!;
+  // Measurement: one side alone is not a result; observations are counted, never inferred.
+  const timing = await call("POST", `${base()}/measurements/timings`, { json: { task: "total", mode: "baseline", durationMs: 5_400_000, counters: { sendBacks: 2 } } });
+  assert.equal(timing.status, 201);
+  const observation = { hypothesisId: "H5", verdict: "supports", source: "interview", note: "架空の検証：根拠資料へのリンクがあると確認が速いとの声" };
+  assert.equal((await call("POST", `${base()}/measurements/observations`, { json: observation })).status, 201);
+  assert.equal((await call("POST", `${base()}/measurements/observations`, { token: "tok-auditor", json: observation })).status, 403);
+  assert.equal((await call("POST", `${base()}/measurements/observations`, { json: { ...observation, hypothesisId: "H9" } })).status, 400);
+  assert.equal((await call("POST", `${base()}/measurements/observations`, { json: { ...observation, note: "" } })).status, 400, "an observation needs its evidence");
+  const measured = (await (await call("GET", `${base()}/measurements/report`, { token: "tok-auditor" })).json()) as {
+    report: { targets: Array<{ label: string; status: string }>; hypotheses: Array<{ id: string; supports: number; refutes: number }> };
+  };
+  assert.equal(measured.report.targets.find((t) => t.label.includes("総作業時間"))!.status, "not_measured", "baseline alone is not a reduction");
+  assert.deepEqual(measured.report.hypotheses.find((h) => h.id === "H5"), { id: "H5", statement: "根拠資料付きの差分表示に価値がある", supports: 1, refutes: 0, unclear: 0 });
+
+  const after =((await (await call("GET", `${base()}/updates`)).json()) as { updates: UpdateSummaryView[] }).updates[0]!;
   assert.equal(after.documents[0]!.state, "in_review", "new fields still need a person");
   assert.ok(after.unreviewedCount > 0);
 });

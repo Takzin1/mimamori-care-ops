@@ -47,6 +47,7 @@ What is already implemented and tested:
 - fail-closed pre-handler request-admission boundary
 - immutable CI action/image refs and integrity-pinned TypeScript toolchain
 - Time to Completion and supporting operational metrics
+- REGULATORY PATCH MVP (ADR 0022): official-source registry, regulatory diff, verified field mappings, minimal-change xlsx patches with human approval, evidence trail — run end to end on a real revision with fictional office data
 
 Not yet production-ready:
 
@@ -56,6 +57,7 @@ Not yet production-ready:
 - intentionally provisioned staging/production observability providers, alert ownership, and completed operational drills
 - production shared/edge request-admission provider and thresholds
 - final repository branch-protection / reviewer deployment settings
+- REGULATORY PATCH persistence (Postgres adapter), production mount and measured time savings — see [remaining issues](docs/regulatory/05-remaining-issues.md)
 
 See [Project Status](docs/project-status.md) and the open GitHub Issues for the active roadmap.
 
@@ -161,6 +163,7 @@ src/
   console/        live Console workspace state
   console-web/    dependency-free live Console DOM renderer
   persistence/   repository contracts and in-memory reference adapter
+  regulatory/    REGULATORY PATCH: official sources → diff → field mapping → approved minimal patches
 
 db/
   case_store.sql Postgres/Supabase persistence contract
@@ -171,6 +174,24 @@ tests/
 docs/
   architecture, Case Queue contract, reviewer guide, demo scenario, ADRs and release readiness
 ```
+
+## REGULATORY PATCH
+
+**書類のすべてではなく、変わったところだけ。**
+
+A separate module (`src/regulatory/`, [ADR 0022](docs/adr/0022-regulatory-patch-module.md)) that reduces the document work caused by changes to care-insurance laws, notices and official forms. It fetches official sources (e-Gov 法令API v2, 厚生労働省) into an immutable SHA-256 registry, compares old and new versions, links the changes to document fields through human-verified mappings, and writes only the approved input cells into the new official form — verifying afterwards that nothing else changed. Approval and application are separate steps, every write is a new version, each item can be rolled back, and every action is on a hash-chained evidence trail.
+
+The MVP runs end to end on a real revision — 処遇改善計画書（別紙様式２）令和６年度 → 令和８年度, 訪問介護 — with fictional office data:
+
+```bash
+NODE_USE_ENV_PROXY=1 npm run regulatory:e2e    # fetch → diff → proposal → approval → xlsx, then verify
+npm run regulatory:e2e -- --offline-fixtures   # same, from the recorded official files
+npm run regulatory:demo                        # 3-screen UI on http://127.0.0.1:8787/ (fictional personas)
+```
+
+Measured on 2026-12-05: 26 fields, 18 carried over for approval only, 8 needing a person (new or changed-meaning fields); 34 of 272 form changes shown; 26 cells changed, 0 formulas, styles or other parts changed; 26/26 changes with evidence. **Human time savings are not measured yet** and are not claimed.
+
+Docs: [overview and deliverables](docs/regulatory/README.md) · [audit](docs/regulatory/00-codebase-audit.md) · [architecture](docs/regulatory/01-architecture.md) · [local start](docs/regulatory/02-local-start.md) · [demo scenario](docs/regulatory/03-demo-scenario.md) · [measured results](docs/regulatory/04-measured-results.md) · [remaining issues](docs/regulatory/05-remaining-issues.md)
 
 ## Responder Console reviewer demo
 

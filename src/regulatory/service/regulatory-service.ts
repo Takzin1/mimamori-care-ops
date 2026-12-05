@@ -6,7 +6,7 @@ import { adapterFor, editLocations } from "../documents/formats.ts";
 import { RegulatoryNotFoundError, RegulatoryValidationError } from "../errors.ts";
 import { PLATFORM_TENANT, type EvidenceTrail } from "../evidence/evidence-trail.ts";
 import { evidenceBundleJson, patchHistoryCsv, patchHistoryJson } from "../export/exporter.ts";
-import { buildMeasurementReport, MEASURED_TASKS, COUNTERS, type MeasuredTask, type MeasurementRecord, type TechnicalKpis } from "../metrics/measurement.ts";
+import { buildMeasurementReport, COUNTERS, HYPOTHESES, MEASURED_TASKS, type HypothesisId, type MeasuredTask, type MeasurementRecord, type TechnicalKpis } from "../metrics/measurement.ts";
 import type { PatchEngine } from "../patch/patch-engine.ts";
 import type { SourceRegistry } from "../registry/source-registry.ts";
 import { STATUS_LABEL } from "../review/workflow.ts";
@@ -576,7 +576,7 @@ export class RegulatoryService {
       kind: "task_timing",
       tenantId,
       recordId: stableId("meas", tenantId, m.actorId, at, task, mode),
-      sessionId: text(input.sessionId, "sessionId", 64) ?? "default",
+      sessionId: text(input.sessionId, "sessionId", 64, false) ?? "default",
       mode,
       task: task as MeasuredTask,
       durationMs,
@@ -588,6 +588,37 @@ export class RegulatoryService {
     };
     await this.store.appendMeasurement(record);
     await this.evidence.record(tenantId, "measurement_recorded", m.actorId, record.recordId, { task, mode, durationMs });
+    return record;
+  }
+
+  /**
+   * A CPF/PSF observation for one hypothesis (H1–H6): from a customer
+   * interview, a usage log review or direct observation. The note is the
+   * evidence; the report only counts verdicts, it never infers them.
+   */
+  async recordObservation(principalId: string, tenantId: string, input: Record<string, unknown>): Promise<MeasurementRecord> {
+    const m = await this.member(principalId, tenantId, "measure");
+    const hypothesisId = input.hypothesisId;
+    if (typeof hypothesisId !== "string" || !Object.hasOwn(HYPOTHESES, hypothesisId)) throw new RegulatoryValidationError("仮説は H1〜H6 のいずれかです。");
+    const verdict = input.verdict;
+    if (verdict !== "supports" && verdict !== "refutes" && verdict !== "unclear") throw new RegulatoryValidationError("判定は supports / refutes / unclear のいずれかです。");
+    const source = input.source;
+    if (source !== "interview" && source !== "usage_log" && source !== "observation") throw new RegulatoryValidationError("根拠は interview / usage_log / observation のいずれかです。");
+    const note = text(input.note, "観察内容", 1000)!;
+    const at = this.now().toISOString();
+    const record: MeasurementRecord = {
+      kind: "hypothesis_observation",
+      tenantId,
+      recordId: stableId("obs", tenantId, m.actorId, at, hypothesisId),
+      hypothesisId: hypothesisId as HypothesisId,
+      verdict,
+      source,
+      note,
+      actorId: m.actorId,
+      recordedAt: at,
+    };
+    await this.store.appendMeasurement(record);
+    await this.evidence.record(tenantId, "measurement_recorded", m.actorId, record.recordId, { hypothesisId, verdict, source });
     return record;
   }
 

@@ -142,7 +142,7 @@ export interface ExpectedChange {
  * Changes between the R6 and R8 official forms that the developer confirmed
  * by opening both official files. Used to measure detection recall for this
  * use case. This is NOT an independent gold standard: a domain reviewer
- * should extend and confirm it (see docs/regulatory/07-remaining-issues.md).
+ * should extend and confirm it (see docs/regulatory/05-remaining-issues.md).
  */
 export const SHOGU_R8_EXPECTED_CHANGES: readonly ExpectedChange[] = [
   {

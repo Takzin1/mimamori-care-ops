@@ -235,6 +235,7 @@ export class RegulatoryHttpApi {
     if (a === "measurements") {
       if (s.length === 2 && b === "report" && get) return ok(await svc.measurementReport(principalId, tenantId));
       if (s.length === 2 && b === "timings" && post) return { status: 201, body: { record: await svc.recordTiming(principalId, tenantId, await this.body(request)) } };
+      if (s.length === 2 && b === "observations" && post) return { status: 201, body: { record: await svc.recordObservation(principalId, tenantId, await this.body(request)) } };
     }
     return null;
   }

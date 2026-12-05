@@ -42,3 +42,4 @@ Add an ADR when changing:
 | [0020](0020-framework-module-boundary.md) | Mimamori Framework module boundary | Accepted |
 | [0018](0018-strict-browser-origin-boundary.md) | Strict browser origin boundary | Accepted |
 | [0021](0021-deployment-identity-routing-and-framework-mount.md) | Deployment identity routing and Framework mount | Proposed |
+| [0022](0022-regulatory-patch-module.md) | REGULATORY PATCH module boundary | Proposed |
