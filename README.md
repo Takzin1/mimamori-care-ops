@@ -48,6 +48,7 @@ What is already implemented and tested:
 - immutable CI action/image refs and integrity-pinned TypeScript toolchain
 - Time to Completion and supporting operational metrics
 - REGULATORY PATCH MVP (ADR 0022): official-source registry, regulatory diff, verified field mappings, minimal-change xlsx patches with human approval, evidence trail — run end to end on a real revision with fictional office data
+- REGULATORY PATCH platform mapping review (four-eyes, revoke), Postgres store `db/regulatory_store.sql` with RLS and RPC-only writes, and an opt-in production mount (`CARE_OPS_REGULATORY_ENABLED`)
 
 Not yet production-ready:
 
@@ -57,7 +58,7 @@ Not yet production-ready:
 - intentionally provisioned staging/production observability providers, alert ownership, and completed operational drills
 - production shared/edge request-admission provider and thresholds
 - final repository branch-protection / reviewer deployment settings
-- REGULATORY PATCH persistence (Postgres adapter), production mount and measured time savings — see [remaining issues](docs/regulatory/05-remaining-issues.md)
+- REGULATORY PATCH: mapping verification by a real reviewer, production screen (Supabase Auth login), object-lock storage for originals and measured time savings — see [remaining issues](docs/regulatory/05-remaining-issues.md)
 
 See [Project Status](docs/project-status.md) and the open GitHub Issues for the active roadmap.
 
@@ -188,6 +189,8 @@ NODE_USE_ENV_PROXY=1 npm run regulatory:e2e    # fetch → diff → proposal →
 npm run regulatory:e2e -- --offline-fixtures   # same, from the recorded official files
 npm run regulatory:demo                        # 3-screen UI on http://127.0.0.1:8787/ (fictional personas)
 ```
+
+National field mappings stay candidates until a platform reviewer — a `supervisor` of the tenant `_platform`, never the proposer — verifies them on the 「対応関係の確認」 screen; no patch is proposed from an unverified mapping. In production, `CARE_OPS_REGULATORY_ENABLED=true` mounts `/api/regulatory/` behind the existing admission, Supabase Auth and memberships, over `db/regulatory_store.sql` (see [deployment environment](docs/deployment-environment.md)).
 
 Measured on 2026-12-05: 26 fields, 18 carried over for approval only, 8 needing a person (new or changed-meaning fields); 34 of 272 form changes shown; 26 cells changed, 0 formulas, styles or other parts changed; 26/26 changes with evidence. **Human time savings are not measured yet** and are not claimed.
 

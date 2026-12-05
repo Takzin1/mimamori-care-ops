@@ -69,9 +69,21 @@ approved_by, approved_at を持つ。加えて状態 `status`、保留 `onHold`�
 ### 3.4 永続化
 
 `store/types.ts` の `RegulatoryStore` ポートに集約（資料・版・差分・改定・要件・様式・マッピング・書類・版・
-変更案・証跡・計測）。MVP は `InMemoryRegulatoryStore` と、ローカル検証用の `JsonFileRegulatoryStore`。
-すべて既存のリレーショナル設計（テナント列＋RLS、RPC のみの書き込み）にそのまま載る形で、グラフ DB は使わない。
-Postgres アダプタは残存課題（[05-remaining-issues.md](05-remaining-issues.md)）。
+変更案・証跡・計測）。原本は `BlobStore` ポート。グラフ DB は使わない。
+
+| 実装 | 用途 |
+|---|---|
+| `InMemoryRegulatoryStore` | テスト |
+| `JsonFileRegulatoryStore` ＋ `FileSystemBlobStore` | ローカル検証サーバー（単一プロセス） |
+| `PostgrestRegulatoryStore` ＋ `PostgrestBlobStore`（`db/regulatory_store.sql`） | 本番（Supabase PostgreSQL） |
+
+`db/regulatory_store.sql` は既存の Framework ストアと同じ作法:
+
+- 全国共通の表（資料・版・差分・改定・要件・様式・対応関係）と、テナント列を持つ表（書類・版・変更案・証跡・計測）。原本は `regulatory_blobs`（bytea）
+- 各行はアプリの JSON（`doc`）と、型付きのキー列。キー列と JSON の一致は CHECK 制約で担保
+- 全表 RLS 有効、`anon` / `authenticated` は権限なし、`service_role` は SELECT のみ。書き込みは SECURITY DEFINER の RPC（`regulatory_*`、`p_payload jsonb` → `jsonb`）だけで、競合は `{conflict}` で返す
+- アプリに頼らない不変条件: 書類の版・変更案の集合・証跡・計測・原本は更新・削除不可、確認済みの対応関係は確認者が提案者と別で根拠がある、適用済みの変更案は承認者と適用版を持ち内容を変えられない、証跡はテナントごとに連番かつ直前のハッシュと連結、原本は内容の SHA-256 と一致
+- 版の更新は比較交換（書類の版・変更案の `updatedAt`・対応関係の版）
 
 ## 4. 人の確認（§9）
 
@@ -89,7 +101,12 @@ APPROVED ──(書類が承認後に変わった／マッピング取り消し)
 | 閲覧・根拠資料の確認・出力 | 全員 | dispatcher, responder, supervisor, auditor |
 | 書類登録・確認開始・修正・保留 | 準備 | dispatcher, supervisor |
 | 承認・却下・反映・取り消し | 決定 | supervisor |
-| マッピングの確認（全国共通） | 共通（プラットフォーム） | テナントの役割では不可 |
+| マッピングの確認（全国共通） | 監修者: テナント `_platform` の所属（`supervisor`＝確認・却下・取り消し、`auditor`＝閲覧） | 事業所の役割では不可（403）。監修者は事業所の書類を見られない |
+
+対応関係の状態は 確認待ち（candidate）→ 確認済み（verified）／却下（rejected）。確認済みは「確認を取り消す」で確認待ちに戻る。
+確認できるのは提案者と別の人で、根拠（`sourceReference`）がある場合だけ。操作のたびに `mappingVersion` が上がり、
+要求には `expectedVersion` が必要（古い版での操作は 409）。確認の取り消し後、その対応関係に基づく承認済みの変更案は
+反映時に「確認が必要」に戻る。確認待ちの項目は変更案を作らず、確認後に「変更案を作り直す」（`patch-sets/{id}/migration`）で作り直す。
 
 承認と反映は別操作。反映時に、基準の版・ハッシュ・マッピングの状態・現在値を再確認し、
 変わっていれば記録を残して「再確認が必要」に戻す（最新の版に付け替えるので、再承認すれば反映できる）。
@@ -136,6 +153,11 @@ MVP は外部 LLM を呼ばない。`mapping/llm-assist.ts` は、将来 LLM を
 | POST | `patch-sets/{id}/apply` | 画面3：反映 |
 | GET | `patch-sets/{id}/exports/{history.csv\|history.json\|evidence.json}` | 出力 |
 | GET / POST | `measurements/report`, `measurements/timings`, `measurements/observations` | 計測（作業時間・回数、仮説 H1〜H6 の観察） |
+| GET | `mappings`（テナント `_platform` のみ） | 対応関係の確認：旧様式・新様式の項目、公式の欄名、根拠、様式の変更点、できる操作 |
+| POST | `mappings/{id}/{verify\|reject\|revoke}`（テナント `_platform` のみ） | 確認済みにする（`note` 任意）／却下（`reason` 必須）／確認の取り消し（`reason` 必須）。`expectedVersion` 必須 |
+
+本番では `CARE_OPS_REGULATORY_ENABLED=true` のとき `SupabaseCareOpsRuntime` が `/api/regulatory/` をマウントする
+（既存の受付制御 → Supabase Auth → `care_tenant_memberships` → サービス → service-role の RPC）。利用者のトークンは PostgREST に渡さない。
 
 ファイル応答は `content-disposition: attachment`、`content-security-policy: default-src 'none'; sandbox`、`nosniff`、`no-store`。
 
@@ -146,6 +168,9 @@ MVP は外部 LLM を呼ばない。`mapping/llm-assist.ts` は、将来 LLM を
 1. **改定情報**: 名称、公表日（根拠つき）、適用開始日（根拠つき）、対象サービス、対応が必要な書類、未確認の件数、公式資料（法的な位置づけ・取得日時・SHA-256・保存した原本）
 2. **変更箇所の確認**: 「書類のすべてではなく、変わったところだけ。」。項目ごとに 旧様式の記入内容／新様式の現在の値／新様式に入れる値、理由、確認が必要な理由、根拠資料（PDF のページへのリンク）、関連する様式の変更。他サービスだけの変更は件数のみ
 3. **承認・出力**: 反映、更新後の書類・公式様式（未記入）・更新前の書類・変更履歴・証跡の取得、版の一覧、項目ごとの取り消し、検証指標（実測のみ）
+
+監修者には別の画面「対応関係の確認」だけを出す（確認待ち／すべて の絞り込み、1 件ずつ根拠と様式の変更点を表示、
+確認済みにするには「公式ファイルの該当欄と根拠資料の該当箇所を確認した」チェックが必須）。
 
 ## 9. 検証ユースケース（§14）
 

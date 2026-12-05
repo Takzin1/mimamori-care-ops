@@ -36,8 +36,13 @@ an unverified basis or presenting a modified official form as official.
    candidate until a *different* person verifies it; only verified mappings inside their validity
    window produce values. National and local (`local:<地方公共団体コード>`) mappings are separate; an
    unknown jurisdiction holds the field. National mappings are verified at platform level, not by a
-   tenant. LLM output (behind `LlmAssistPort`; no external call in the MVP) can only become a
-   candidate, after schema validation and grounding against the official text.
+   tenant: a platform reviewer is an active `supervisor` membership of the tenant `_platform` and
+   verifies, rejects or revokes mappings at `/api/regulatory/tenants/_platform/mappings`; tenant
+   members cannot, and platform reviewers cannot read tenant documents. Each decision bumps
+   `mappingVersion` and requires `expectedVersion`. A revoked mapping sends approved items that
+   depend on it back to review before they are applied. LLM output (behind `LlmAssistPort`; no
+   external call in the MVP) can only become a candidate, after schema validation and grounding
+   against the official text.
 6. **Minimal, reversible patches on the official form.** A migration starts from the official blank
    form (stored as version 1) and writes only declared input cells. After writing, the engine proves
    that no other value, formula, style or package part changed. Every write is a new immutable
@@ -54,8 +59,17 @@ an unverified basis or presenting a modified official form as official.
    the module with size, count, ratio and depth limits. Instead of `@types/node`,
    `src/regulatory/node-builtins.d.ts` declares only the Node built-in signatures the module uses.
 10. **Persistence behind a port.** `RegulatoryStore` covers registry, diffs, mappings, documents,
-    patches, evidence and measurements. The MVP ships in-memory and JSON-file adapters; a Postgres
-    adapter with RLS and RPC-only writes (ADR 0002, 0016) is follow-up work.
+    patches, evidence and measurements; `BlobStore` holds originals. In-memory and JSON-file adapters
+    serve tests and the local server. Production uses `PostgrestRegulatoryStore` /
+    `PostgrestBlobStore` over `db/regulatory_store.sql`, following ADR 0002 and 0016: RLS on every
+    table, no client grants, read-only `service_role`, writes only through SECURITY DEFINER RPCs
+    with compare-and-swap and `{conflict}` results. The database itself refuses changes to
+    document versions, patch sets, evidence, measurements and originals; a verified mapping without
+    a second person or a basis; changes to applied patches; and a broken evidence chain.
+11. **Opt-in in the production runtime.** `CARE_OPS_REGULATORY_ENABLED=true` mounts the module in
+    `SupabaseCareOpsRuntime` behind the existing admission, Supabase Auth and membership directory
+    (as ADR 0021 does for the Framework). Off by default: the routes do not exist and no regulatory
+    data is read. Official sources are loaded by `scripts/regulatory-fetch.ts --postgrest`.
 
 ## Consequences
 
@@ -64,4 +78,8 @@ an unverified basis or presenting a modified official form as official.
 - Supporting a new form means adding a template profile and verified mappings, not engine code.
   Legacy `.xls` forms (e.g. the 令和８年度 体制届) are registered and flagged `unsupported_format`,
   not converted.
-- Until the Postgres adapter exists, the module is not deployable as a multi-instance service.
+- The API is deployable as a multi-instance service on Supabase PostgreSQL. A production screen
+  (Supabase Auth login) and object-lock storage for originals are not built yet
+  (`docs/regulatory/05-remaining-issues.md` T11, T12).
+- Verifying the national mappings is work for a real, qualified person; the system enforces who may
+  do it and records it, but does not do it.

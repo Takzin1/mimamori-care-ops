@@ -20,10 +20,11 @@ npm run regulatory:demo                        # 画面: http://127.0.0.1:8787/
 | 5 | Regulatory Diff Engine | `src/regulatory/diff/`、`src/regulatory/parsers/` |
 | 6 | Regulatory Mapping Engine | `src/regulatory/mapping/` |
 | 7 | Document Patch Engine | `src/regulatory/patch/patch-engine.ts`、`src/regulatory/documents/formats.ts` |
-| 8 | Human-in-the-Loop 承認機能 | `src/regulatory/review/workflow.ts`、`src/regulatory/service/` |
-| 9 | Evidence Trail | `src/regulatory/evidence/evidence-trail.ts` |
+| 8 | Human-in-the-Loop 承認機能 | `src/regulatory/review/workflow.ts`、`src/regulatory/service/`（事業所の承認）、`src/regulatory/mapping/mapping-engine.ts` と画面「対応関係の確認」（全国共通の対応関係の確認） |
+| 9 | Evidence Trail | `src/regulatory/evidence/evidence-trail.ts`（PostgreSQL ではハッシュ連結を DB でも検証） |
 | 10 | Excel 出力機能 | `src/regulatory/export/exporter.ts`、HTTP のファイル応答 |
 | 11 | MVP 用 UI | `src/regulatory/ui/`、`scripts/regulatory-server.ts` |
+| — | 永続化・本番組み込み | `db/regulatory_store.sql`、`src/regulatory/store/postgrest-regulatory-store.ts`、`CARE_OPS_REGULATORY_ENABLED`（[deployment-environment.md](../deployment-environment.md)） |
 | 12 | 実際の公式資料を利用した検証用データ | `tests/fixtures/regulatory/official/`（取得したままの公式資料と SHA-256 の記録）、`src/regulatory/usecases/shogu-r8.ts`（架空の事業所データ） |
 | 13 | 自動テスト | `tests/regulatory-*.test.ts`（下記） |
 | 14 | ローカル起動手順 | [02-local-start.md](02-local-start.md) |
@@ -34,7 +35,7 @@ npm run regulatory:demo                        # 画面: http://127.0.0.1:8787/
 
 ## テスト
 
-`node --test tests/regulatory-*.test.ts`（47 件）。公式資料は `tests/fixtures/regulatory/official/` の記録（SHA-256 固定）を使い、ネットワークに依存しない。
+`node --test tests/regulatory-*.test.ts tests/deployment-regulatory.test.ts`（59 件。うち PostgreSQL の結合テスト 1 件は `DATABASE_URL` があるときだけ実行: `DATABASE_URL=postgresql://… npm run test:postgres`）。公式資料は `tests/fixtures/regulatory/official/` の記録（SHA-256 固定）を使い、ネットワークに依存しない。
 
 | 指示書 §15 | テスト |
 |---|---|
@@ -53,6 +54,9 @@ npm run regulatory:demo                        # 画面: http://127.0.0.1:8787/
 | 不正ファイル | `regulatory-patch`: bad files are refused before anything is stored（壊れたファイル・別様式・マクロ・サイズ）、`regulatory-http`: corrupt zip / wrong type / size |
 | ZIP Bomb・XXE | `regulatory-parsers`: 圧縮率・申告サイズの偽装・パストラバーサル・件数・暗号化・重複、DOCTYPE/ENTITY（xlsx 内の XXE を含む） |
 | 悪意ある文書内命令・数式インジェクション | `regulatory-patch`: document content is data、LLM assist output is only a candidate |
+| 対応関係の確認（四つの目・取り消し） | `regulatory-mapping-review`: 提案者本人は確認できない、根拠のない対応関係は確認できない、古い版での操作は 409、確認の取り消しで承認済みの変更案は適用時に差し戻し、事業所の利用者は確認できない（403） |
+| PostgreSQL での永続化と DB 側の不変条件 | `regulatory-postgres.integration`: 通しの流れ、同時承認（200 と 409）、別プロセスからの再読込、テナント分離、版・証跡・原本・適用済み履歴の変更拒否、クライアントロールの権限なし。`regulatory-store-contract`: RPC と権限の対応、base64、アダプタの要求形式と障害時の 503 |
+| 本番ランタイムへの組み込み | `deployment-regulatory`: 既定では無効（404・データに触れない）、Supabase Auth の検証前にデータへアクセスしない、利用者のトークンは PostgREST に渡らない、監修者と事業所の権限の分離、ストア障害は 503 |
 
 ## 原則（抜粋）
 
