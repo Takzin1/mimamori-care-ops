@@ -1,0 +1,126 @@
+{
+  "recordedAt": "2026-12-05T05:54:38.774Z",
+  "attribution": "出典：厚生労働省ウェブサイト（https://www.mhlw.go.jp/）、e-Gov法令検索（デジタル庁 https://laws.e-gov.go.jp/）。取得したファイルを改変せずに保存しています。",
+  "entries": [
+    {
+      "url": "https://www.mhlw.go.jp/stf/seisakunitsuite/bunya/0000188411_00073.html",
+      "file": "0abe2a960dc9-0000188411_00073.html.gz",
+      "gzip": true,
+      "sha256": "0abe2a960dc946dc17e04bd1a01e3f4d475a8b49ae53542955ea339d0e47b95e",
+      "mediaType": "text/html",
+      "lastModified": null,
+      "etag": null,
+      "retrievedAt": "2026-12-05T05:54:18.539Z"
+    },
+    {
+      "url": "https://www.mhlw.go.jp/stf/newpage_38790.html",
+      "file": "36541c0ef24e-newpage_38790.html.gz",
+      "gzip": true,
+      "sha256": "36541c0ef24e419f3019f5f4f717bc16e7af9e6584320773f5008eba319c1207",
+      "mediaType": "text/html",
+      "lastModified": null,
+      "etag": null,
+      "retrievedAt": "2026-12-05T05:54:20.106Z"
+    },
+    {
+      "url": "https://www.mhlw.go.jp/shogu-kaizen/apply.html",
+      "file": "7b11adb60532-apply.html.gz",
+      "gzip": true,
+      "sha256": "7b11adb60532bd8c89efe72d044004f6d3dbd12476833ee001b4f62e1019646d",
+      "mediaType": "text/html",
+      "lastModified": "Mon, 26 Oct 2026 05:32:19 GMT",
+      "etag": "\"33a6-65eb7a754366c\"",
+      "retrievedAt": "2026-12-05T05:54:22.081Z"
+    },
+    {
+      "url": "https://www.mhlw.go.jp/content/12404000/001675724.pdf",
+      "file": "9e292f0c644a-001675724.pdf",
+      "gzip": false,
+      "sha256": "9e292f0c644a3526bca5f56ca8dccfd7deeaa01832ce236458726c531ef0fce8",
+      "mediaType": "application/pdf",
+      "lastModified": "Wed, 18 Mar 2026 05:07:16 GMT",
+      "etag": "\"e6c45-64d456cf4824e\"",
+      "retrievedAt": "2026-12-05T05:54:24.232Z"
+    },
+    {
+      "url": "https://www.mhlw.go.jp/content/12404000/001675711.pdf",
+      "file": "ef89ee24afd1-001675711.pdf",
+      "gzip": false,
+      "sha256": "ef89ee24afd143a3ee2c9164d8b83a8a254d88531177916e083f8a0478e06fab",
+      "mediaType": "application/pdf",
+      "lastModified": "Wed, 18 Mar 2026 05:07:15 GMT",
+      "etag": "\"51de9-64d456ce367e8\"",
+      "retrievedAt": "2026-12-05T05:54:26.196Z"
+    },
+    {
+      "url": "https://www.mhlw.go.jp/content/12404000/001683104.xlsx",
+      "file": "6af589025655-001683104.xlsx",
+      "gzip": false,
+      "sha256": "6af589025655805339c00964a7e90e046bc14b192c5e958b1755eeecc7802c3a",
+      "mediaType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "lastModified": "Mon, 30 Mar 2026 06:27:15 GMT",
+      "etag": "\"56a12-64e37f117aedb\"",
+      "retrievedAt": "2026-12-05T05:54:28.188Z"
+    },
+    {
+      "url": "https://www.mhlw.go.jp/shogu-kaizen/download/13_entry_style2_kasan_plan_v4.xlsx",
+      "file": "18ce93d969b4-13_entry_style2_kasan_plan_v4.xlsx",
+      "gzip": false,
+      "sha256": "18ce93d969b4e1a2f2c68493f3caea303229a729d864bdb673599169ccaa187e",
+      "mediaType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "lastModified": "Mon, 26 Oct 2026 05:31:00 GMT",
+      "etag": "\"647ed-65eb7a29f0f40\"",
+      "retrievedAt": "2026-12-05T05:54:30.192Z"
+    },
+    {
+      "url": "https://www.mhlw.go.jp/content/12300000/001263866.xlsx",
+      "file": "07ab41b8ea57-001263866.xlsx",
+      "gzip": false,
+      "sha256": "07ab41b8ea57138af7aa3e4cdd14d2317cfd1f345de6ad1209b3e800a1eb781b",
+      "mediaType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "lastModified": "Thu, 13 Jun 2024 08:02:44 GMT",
+      "etag": "\"1005bb-61ac0ec7e3100\"",
+      "retrievedAt": "2026-12-05T05:54:32.260Z"
+    },
+    {
+      "url": "https://www.mhlw.go.jp/content/12404000/001675986.xls",
+      "file": "cc191804888f-001675986.xls",
+      "gzip": false,
+      "sha256": "cc191804888fab77c3555ad2e15d3250c12b6c1c667a9a5b74bd9242a04c43b1",
+      "mediaType": "application/vnd.ms-excel",
+      "lastModified": "Wed, 18 Mar 2026 05:07:14 GMT",
+      "etag": "\"236200-64d456cd48354\"",
+      "retrievedAt": "2026-12-05T05:54:34.296Z"
+    },
+    {
+      "url": "https://laws.e-gov.go.jp/api/2/law_data/411M50000100037_20240401_506M60000100016?response_format=xml&law_full_text_format=xml",
+      "file": "eea21b3c8ab7-411M50000100037_20240401_506M60000100016.gz",
+      "gzip": true,
+      "sha256": "eea21b3c8ab7d7b3bb0a1ee93ac440309567729568bb2039cfc7571c38bcd313",
+      "mediaType": "application/xml",
+      "lastModified": null,
+      "etag": null,
+      "retrievedAt": "2026-12-05T05:54:34.838Z"
+    },
+    {
+      "url": "https://laws.e-gov.go.jp/api/2/law_data/411M50000100037_20240601_506M60000100016?response_format=xml&law_full_text_format=xml",
+      "file": "ef5fe33d1252-411M50000100037_20240601_506M60000100016.gz",
+      "gzip": true,
+      "sha256": "ef5fe33d1252ba0f34358ba54e7d2ff596a296baebd9cd4faf921b256aacdd5b",
+      "mediaType": "application/xml",
+      "lastModified": null,
+      "etag": null,
+      "retrievedAt": "2026-12-05T05:54:36.776Z"
+    },
+    {
+      "url": "https://laws.e-gov.go.jp/api/2/law_data/411M50000100037_20250401_506M60000100164?response_format=xml&law_full_text_format=xml",
+      "file": "80a048233457-411M50000100037_20250401_506M60000100164.gz",
+      "gzip": true,
+      "sha256": "80a0482334578fe3224c89ae4c81ef78e0b1e5438586a5ebd0b4d212970b5c18",
+      "mediaType": "application/xml",
+      "lastModified": null,
+      "etag": null,
+      "retrievedAt": "2026-12-05T05:54:38.740Z"
+    }
+  ]
+}

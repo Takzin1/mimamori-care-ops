@@ -5,3 +5,6 @@ coverage/
 .env.*
 !.env.example
 .DS_Store
+
+# REGULATORY PATCH local registry (official originals + demo state)
+.regulatory-data/
