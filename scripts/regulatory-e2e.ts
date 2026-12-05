@@ -22,9 +22,10 @@
  *   9 write report.json / report.md (system processing times only; the human
  *     time reduction stays 未計測 until people are timed)
  *
- * The R6→R8 field mappings are verified here by a FICTIONAL 監修者 persona
- * ("platform:kanshusha-kakuu") so the run is reproducible; in production a
- * real reviewer verifies them. Exit code 1 if any check fails.
+ * The R6→R8 field mappings are proposed as candidates and verified through
+ * the platform review API (`/api/regulatory/tenants/_platform/mappings`) by a
+ * FICTIONAL 監修者 persona ("platform:kanshusha-kakuu"), the same path a real
+ * reviewer uses on the review screen. Exit code 1 if any check fails.
  */
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -34,11 +35,12 @@ import { fileURLToPath } from "node:url";
 
 import { InMemoryTenantMembershipDirectory } from "../src/access/in-memory-membership-directory.ts";
 import { editLocations, xlsxAdapter } from "../src/regulatory/documents/formats.ts";
+import { PLATFORM_TENANT } from "../src/regulatory/evidence/evidence-trail.ts";
 import { createLocalPersonas } from "../src/regulatory/local/personas.ts";
 import { SHOGU_R6_TEMPLATE_ID, SHOGU_R8_TEMPLATE } from "../src/regulatory/mapping/profiles/shogu-plan.ts";
 import { createRegulatoryModule } from "../src/regulatory/module.ts";
 import { FileSystemBlobStore } from "../src/regulatory/registry/blob-store.ts";
-import type { MeasurementKpiView, PatchSetView, UpdateSummaryView } from "../src/regulatory/service/views.ts";
+import type { MappingReviewListView, MeasurementKpiView, PatchSetView, UpdateSummaryView } from "../src/regulatory/service/views.ts";
 import { SOURCE_CATALOG } from "../src/regulatory/sources/catalog.ts";
 import { PoliteFetcher } from "../src/regulatory/sources/fetcher.ts";
 import { fixtureFetch } from "../src/regulatory/sources/fixture-fetch.ts";
@@ -103,7 +105,8 @@ const store = await JsonFileRegulatoryStore.open(join(dataDir, "registry.json"))
 const blobs = new FileSystemBlobStore(join(dataDir, "blobs"));
 const personas = createLocalPersonas(() => randomBytes(24).toString("base64url"), tenantId);
 const module = createRegulatoryModule({ store, blobs, memberships: new InMemoryTenantMembershipDirectory(personas.memberships) });
-const [staff, manager, auditor] = personas.personas as [(typeof personas.personas)[0], (typeof personas.personas)[0], (typeof personas.personas)[0]];
+type Persona = (typeof personas.personas)[0];
+const [staff, manager, auditor, reviewer] = personas.personas as [Persona, Persona, Persona, Persona];
 
 let fetchMode: "live" | "offline_fixtures" | "registry_only" = "registry_only";
 let outcomes: IngestOutcome[] = [];
@@ -121,9 +124,7 @@ if (!flag("--no-fetch")) {
 
 // ── 2. diff and update ──────────────────────────────────────────────
 
-const installed = await timed("2. 新旧様式の比較・改定情報の登録", () =>
-  installShoguR8UseCase(module, { author: "platform:profile-author", verifier: "platform:kanshusha-kakuu" }),
-);
+const installed = await timed("2. 新旧様式の比較・改定情報の登録", () => installShoguR8UseCase(module, { author: "platform:profile-author", verifier: null }));
 const r6 = await module.registry.readOriginal(installed.revisions.r6);
 const r8 = await module.registry.readOriginal(installed.revisions.r8);
 const diffs = await store.listDiffs({ fromRevisionId: installed.revisions.r6, toRevisionId: installed.revisions.r8 });
@@ -149,6 +150,27 @@ async function json<T>(response: Response, expected: number, what: string): Prom
   if (response.status !== expected) throw new Error(`${what}: HTTP ${response.status} ${await response.text()}`);
   return (await response.json()) as T;
 }
+
+// ── 2b. the 監修者 verifies the national mappings (platform review API) ──
+
+const platformBase = `/api/regulatory/tenants/${PLATFORM_TENANT}`;
+const mappingReview = await timed("2b. 対応関係の確認（監修者・API）", async () => {
+  const before = await json<MappingReviewListView>(await call(reviewer.token, "GET", `${platformBase}/mappings`), 200, "mappings");
+  const candidates = before.mappings.filter((m) => m.reviewStatus === "candidate" && m.target.templateId === SHOGU_R8_TEMPLATE.templateId);
+  // An office supervisor is not a platform reviewer.
+  const officeAttempt = candidates[0] ? (await call(manager.token, "POST", `${platformBase}/mappings/${candidates[0].mappingId}/verify`, { json: { expectedVersion: candidates[0].mappingVersion } })).status : 403;
+  for (const m of candidates) {
+    await json(await call(reviewer.token, "POST", `${platformBase}/mappings/${m.mappingId}/verify`, { json: { expectedVersion: m.mappingVersion, note: "E2E：公式様式の該当欄と根拠資料を確認（架空の監修者）" } }), 200, `verify ${m.target.fieldId}`);
+  }
+  const after = await json<MappingReviewListView>(await call(reviewer.token, "GET", `${platformBase}/mappings`), 200, "mappings");
+  const forR8 = after.mappings.filter((m) => m.target.templateId === SHOGU_R8_TEMPLATE.templateId);
+  return { verifiedNow: candidates.length, total: forR8.length, verified: forR8.filter((m) => m.reviewStatus === "verified").length, verifiers: [...new Set(forR8.map((m) => m.verifiedBy))], officeAttempt };
+});
+check(
+  "対応関係の確認（監修者・API）",
+  mappingReview.verified === mappingReview.total && mappingReview.total === SHOGU_R8_TEMPLATE.fields.length && mappingReview.officeAttempt === 403 && mappingReview.verifiers.every((v) => v !== "platform:profile-author"),
+  `確認済み ${mappingReview.verified}/${mappingReview.total}（今回確認 ${mappingReview.verifiedNow}・確認者 ${mappingReview.verifiers.join("、")}）／事業所の管理者による確認は HTTP ${mappingReview.officeAttempt}`,
+);
 
 // ── 3. upload the fictional R6 document ─────────────────────────────
 
@@ -334,6 +356,7 @@ const result = {
   sources: outcomes.map((o) => ({ sourceId: o.sourceId, status: o.status, provenance: o.provenance, contentHash: o.contentHash, url: o.url, error: o.error })),
   revisions: { r6: installed.revisions.r6, r8: installed.revisions.r8, notice: installed.revisions.notice, r6Hash: sha256Hex(r6), r8Hash: sha256Hex(r8) },
   diffs: { total: diffs.length, byKind: diffKinds, requiringHumanReview: diffs.filter((d) => d.requiresHumanReview).length },
+  mappingReview,
   proposal: { fields: items0.length, counts: proposed, items: items0 },
   decisions,
   apply: applied,
@@ -346,7 +369,7 @@ const result = {
   passed: failed.length === 0,
   notes: [
     "全データは架空の事業所データと公式資料のみ。実在の利用者・職員の情報は使用していない。",
-    "対応関係（旧様式→新様式）の確認者は架空の監修者ペルソナ。本番では実在の確認者が確認する。",
+    "対応関係（旧様式→新様式）は確認画面と同じ API で確認したが、確認者は架空の監修者ペルソナ。実在の確認者による確認は未実施。",
     "処理時間はシステムの処理時間であり、人の作業時間の削減効果ではない（総作業時間は未計測）。",
   ],
 };

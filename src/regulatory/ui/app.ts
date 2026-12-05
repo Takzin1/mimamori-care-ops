@@ -1,9 +1,13 @@
 import { append, clear, h } from "../../framework/ui/dom.ts";
 import {
+  MAPPING_ACTION_LABEL,
   PATCH_ACTION_LABEL,
   type DiffView,
   type DocumentView,
   type FormChangesView,
+  type MappingActionName,
+  type MappingFieldView,
+  type MappingReviewView,
   type MeView,
   type PatchActionName,
   type PatchItemView,
@@ -19,6 +23,8 @@ import { RegulatoryClientError, type DownloadedFile, type RegulatoryHttpClient }
  *   1. 改定情報        (#/)                 what changed, from when, which documents need action
  *   2. 変更箇所の確認  (#/sets/{id})        only the changed fields, why, and the official basis
  *   3. 承認・出力      (#/sets/{id}/output) apply approved changes, download documents and records
+ * and, for the platform reviewer (監修者, tenant `_platform`):
+ *   対応関係の確認    (#/mappings)         verify national field mappings against the official basis
  * Text is inserted as text nodes only; no inline script or style (strict CSP).
  */
 
@@ -37,9 +43,10 @@ export interface RegulatoryAppOptions {
   onPersonaChange?: (id: string) => void;
 }
 
-type Route = { screen: "updates" } | { screen: "review"; patchSetId: string } | { screen: "output"; patchSetId: string };
+type Route = { screen: "updates" } | { screen: "review"; patchSetId: string } | { screen: "output"; patchSetId: string } | { screen: "mappings" };
 
 function parseRoute(hash: string): Route {
+  if (hash === "#/mappings") return { screen: "mappings" };
   const m = /^#\/sets\/([A-Za-z0-9._:-]{1,128})(\/output)?$/.exec(hash);
   if (m) return m[2] ? { screen: "output", patchSetId: m[1]! } : { screen: "review", patchSetId: m[1]! };
   return { screen: "updates" };
@@ -102,6 +109,7 @@ export function mountRegulatoryApp(root: HTMLElement, options: RegulatoryAppOpti
   let me: MeView | null = null;
   let lastPatchSetId: string | null = null;
   let filter: "attention" | "all" = "attention";
+  let mappingFilter: "candidate" | "all" = "candidate";
 
   const main = h("main", { class: "fw-main fw-stack", attrs: { id: "main", tabindex: -1 } });
   const toast = h("div", { class: "fw-toast", attrs: { role: "status", "aria-live": "polite" } });
@@ -159,9 +167,13 @@ export function mountRegulatoryApp(root: HTMLElement, options: RegulatoryAppOpti
 
   function renderNav(route: Route) {
     clear(nav);
-    const target = route.screen === "updates" ? lastPatchSetId : route.patchSetId;
     const item = (href: string | null, text: string, active: boolean) =>
       h("a", { class: active ? "is-active" : undefined, attrs: { href: href ?? "#/", "aria-current": active ? "page" : null, "aria-disabled": href ? null : "true" } }, text);
+    if (route.screen === "mappings") {
+      nav.appendChild(item("#/mappings", "対応関係の確認（全国共通）", true));
+      return;
+    }
+    const target = route.screen === "updates" ? lastPatchSetId : route.patchSetId;
     append(nav, [
       item("#/", "1. 改定情報", route.screen === "updates"),
       item(target ? `#/sets/${target}` : null, "2. 変更箇所の確認", route.screen === "review"),
@@ -445,6 +457,30 @@ export function mountRegulatoryApp(root: HTMLElement, options: RegulatoryAppOpti
     return section;
   }
 
+  /** Items held because their national mapping is not verified yet; re-proposing picks up new verifications. */
+  function waitingOnMappings(view: PatchSetView) {
+    const waiting = view.items.filter((i) => i.patch.status === "MAPPED" || i.patch.status === "DETECTED").length;
+    if (!waiting) return null;
+    const box = h(
+      "div",
+      { class: "fw-card fw-stack" },
+      h("p", { class: "fw-warning" }, `対応関係が確認されていない項目が ${waiting} 件あります。全国共通の対応関係が確認されるまで、これらの項目は書き換えません。`),
+    );
+    if (me?.can.prepare && view.sourceDocument) {
+      const source = view.sourceDocument;
+      const refresh = h("button", { class: "fw-btn rp-btn-plain", attrs: { type: "button" } }, "最新の確認状況で変更案を作り直す");
+      refresh.addEventListener("click", () =>
+        void run(box, refresh, async () => {
+          const next = await client.startMigration({ updateId: view.updateId, sourceDocumentId: source.documentId, serviceType: view.serviceType });
+          const still = next.items.filter((i) => i.patch.status === "MAPPED" || i.patch.status === "DETECTED").length;
+          return still < waiting ? `${waiting - still} 件の変更案を作り直しました。` : "新しく確認された対応関係はありません。";
+        }),
+      );
+      box.appendChild(refresh);
+    }
+    return box;
+  }
+
   async function renderReview(target: DocumentFragment, patchSetId: string) {
     const view = await client.patchSet(patchSetId);
     lastPatchSetId = view.patchSetId;
@@ -475,6 +511,7 @@ export function mountRegulatoryApp(root: HTMLElement, options: RegulatoryAppOpti
         h("dd", {}, view.serviceType),
       ),
       counts(view),
+      waitingOnMappings(view),
       h("p", { class: "fw-note" }, "承認しただけでは書類は変わりません。「3. 承認・出力」で反映すると、新しい版の書類が作られます。"),
       h("div", { class: "fw-chips" }, chip("attention", "対応が必要な項目"), chip("all", `すべて（${view.items.length}）`)),
       visible.length ? h("ul", { class: "fw-hits" }, ...visible.map((item) => itemCard(item))) : h("p", { class: "fw-empty" }, "対応が必要な項目はありません。"),
@@ -596,6 +633,139 @@ export function mountRegulatoryApp(root: HTMLElement, options: RegulatoryAppOpti
     ]);
   }
 
+  // ── platform: 対応関係の確認（監修者） ─────────────────────────────
+
+  function fieldText(field: MappingFieldView) {
+    return `${field.label}（${field.fieldPath}）`;
+  }
+
+  function officialLabels(field: MappingFieldView) {
+    return field.officialLabels.length ? field.officialLabels.map((l) => `${l.ref}「${l.text}」`).join("　") : "—";
+  }
+
+  function mappingActionForm(view: MappingReviewView, action: MappingActionName, holder: HTMLElement) {
+    const form = h("form", { class: "rp-form" });
+    const fid = `${action}-${view.mappingId}`;
+    let confirm: HTMLInputElement | null = null;
+    let text: HTMLTextAreaElement;
+    if (action === "verify") {
+      confirm = h("input", { attrs: { type: "checkbox", id: `${fid}-c`, required: true } });
+      text = h("textarea", { class: "fw-input", attrs: { id: `${fid}-r`, maxlength: 1000 } });
+      append(form, [
+        h(
+          "div",
+          { class: "fw-field rp-check" },
+          confirm,
+          h("label", { attrs: { for: `${fid}-c` } }, "旧様式・新様式の公式ファイルの該当欄と、根拠資料の該当箇所を確認し、この対応関係で記入内容を移してよいと判断しました。"),
+        ),
+        h("div", { class: "fw-field" }, h("label", { class: "fw-label", attrs: { for: `${fid}-r` } }, "確認メモ（任意）"), text),
+      ]);
+    } else {
+      text = h("textarea", { class: "fw-input", attrs: { id: `${fid}-r`, maxlength: 1000, required: true } });
+      append(form, [h("div", { class: "fw-field" }, h("label", { class: "fw-label", attrs: { for: `${fid}-r` } }, action === "reject" ? "却下の理由" : "取り消しの理由"), text)]);
+    }
+    const submit = h("button", { class: `fw-btn ${action === "verify" ? "rp-btn-approve" : "rp-btn-reject"}`, attrs: { type: "submit" } }, action === "verify" ? "確認済みにする" : `${MAPPING_ACTION_LABEL[action]}する`);
+    const cancel = h("button", { class: "fw-btn rp-btn-plain", attrs: { type: "button" } }, "やめる");
+    cancel.addEventListener("click", () => form.remove());
+    append(form, [h("div", { class: "fw-actions" }, submit, cancel)]);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void run(form, submit, async () => {
+        const value = text.value.trim();
+        if (confirm && !confirm.checked) throw new RegulatoryClientError(400, "CONFIRM_REQUIRED", "確認した内容にチェックを入れてください。", null);
+        if (action !== "verify" && !value) throw new RegulatoryClientError(400, "REASON_REQUIRED", "理由を入力してください。", null);
+        await client.reviewMapping(view.mappingId, action, { expectedVersion: view.mappingVersion, ...(action === "verify" ? (value ? { note: value } : {}) : { reason: value }) });
+        return action === "verify" ? "確認済みにしました。" : `${MAPPING_ACTION_LABEL[action]}しました。`;
+      });
+    });
+    holder.querySelector(".rp-form")?.remove();
+    holder.appendChild(form);
+    (confirm ?? text).focus();
+  }
+
+  function mappingCard(view: MappingReviewView) {
+    const attention = view.reviewStatus === "candidate";
+    const card = h("li", { class: `rp-item${attention ? " is-attention" : ""}${view.reviewStatus === "rejected" ? " is-done" : ""}` });
+    const tone = view.reviewStatus === "verified" ? "fw-badge-ok" : view.reviewStatus === "rejected" ? "fw-badge-muted" : "fw-badge-gold";
+    const noteLabel = view.reviewStatus === "verified" ? "確認メモ" : view.reviewStatus === "rejected" ? "却下の理由" : "前回の確認を取り消した理由";
+    const scope = view.jurisdiction === "national" ? "全国共通" : `自治体（${view.jurisdiction.replace(/^local:/, "")}）`;
+    append(card, [
+      h("div", { class: "rp-item-head" }, h("h3", { class: "rp-item-title" }, view.target.label), badge(view.statusLabel, tone), badge(view.policyLabel, "fw-badge-navy")),
+      h("p", { class: "rp-path" }, `${view.target.templateTitle}　${view.target.fieldPath}`),
+      h(
+        "dl",
+        { class: "rp-diff" },
+        h("dt", {}, "旧様式の項目"),
+        h("dd", { class: view.from ? "rp-ref" : "rp-empty" }, view.from ? fieldText(view.from) : "（旧様式になし・新設の項目）"),
+        h("dt", {}, "新様式の項目"),
+        h("dd", { class: "rp-ins" }, fieldText(view.target)),
+        view.from ? h("dt", {}, "旧様式の見出し") : null,
+        view.from ? h("dd", {}, officialLabels(view.from)) : null,
+        h("dt", {}, "新様式の見出し"),
+        h("dd", {}, officialLabels(view.target)),
+      ),
+      h("p", { class: "fw-note" }, `理由：${view.rationale}`),
+      view.target.note ? h("p", { class: "fw-note" }, `記入上の注意：${view.target.note}`) : null,
+      view.requirement ? h("p", { class: "fw-note" }, `根拠の要件：${view.requirement.summary}（${view.requirement.locator}）`) : null,
+      view.source
+        ? h("div", { class: "rp-basis" }, h("p", { class: "fw-hit-meta" }, h("span", {}, "根拠"), badge(view.source.legalForceLabel, ROLE_TEXT[view.source.legalForce])), h("p", { class: "fw-note" }, external(view.source), view.source.locator ? `　${view.source.locator}` : ""))
+        : h("div", { class: "rp-basis" }, h("p", { class: "fw-note" }, "根拠資料が対応付けられていません。")),
+      h(
+        "p",
+        { class: "fw-meta" },
+        `適用：${scope}${view.serviceType ? `・${view.serviceType}` : ""}・${view.validFrom ? dateText(view.validFrom) : "期限なし"}〜${view.validTo ? dateText(view.validTo) : ""}`,
+        h("br"),
+        `提案：${view.proposedBy}`,
+        view.verifiedBy ? `　${view.reviewStatus === "rejected" ? "却下" : "確認"}：${view.verifiedBy}（${dateTime(view.verifiedAt)}）` : "",
+      ),
+      view.reviewNote ? h("p", { class: "fw-meta" }, `${noteLabel}：${view.reviewNote}`) : null,
+      view.diff ? changeBlock(view.diff) : null,
+      view.blockedReason ? h("p", { class: "fw-note" }, view.blockedReason) : null,
+    ]);
+    if (view.allowedActions.length) {
+      const actions = h("div", { class: "rp-actions" });
+      for (const action of view.allowedActions) {
+        const button = h("button", { class: `fw-btn ${action === "verify" ? "rp-btn-approve" : action === "reject" ? "rp-btn-reject" : "rp-btn-plain"}`, attrs: { type: "button" } }, MAPPING_ACTION_LABEL[action]);
+        button.addEventListener("click", () => mappingActionForm(view, action, card));
+        actions.appendChild(button);
+      }
+      card.appendChild(actions);
+    }
+    return card;
+  }
+
+  async function renderMappings(target: DocumentFragment) {
+    const list = await client.mappings();
+    const visible = mappingFilter === "candidate" ? list.mappings.filter((m) => m.reviewStatus === "candidate") : list.mappings;
+    const chip = (key: typeof mappingFilter, text: string) => {
+      const b = h("button", { class: `fw-chip${mappingFilter === key ? " is-active" : ""}`, attrs: { type: "button", "aria-pressed": mappingFilter === key } }, text);
+      b.addEventListener("click", () => {
+        mappingFilter = key;
+        void render();
+      });
+      return b;
+    };
+    append(target, [
+      h("h1", { class: "fw-h1", attrs: { tabindex: -1 } }, "対応関係の確認（全国共通）"),
+      h(
+        "p",
+        { class: "fw-lead" },
+        "以前の様式の項目と新しい様式の項目の対応関係と、その根拠です。確認済みの対応関係だけが、事業所の書類の書き換えに使われます。提案者本人は確認済みにできません。",
+      ),
+      h(
+        "ul",
+        { class: "rp-counts" },
+        h("li", {}, "確認待ち", h("strong", {}, String(list.counts.candidate))),
+        h("li", {}, "確認済み", h("strong", {}, String(list.counts.verified))),
+        h("li", {}, "却下", h("strong", {}, String(list.counts.rejected))),
+      ),
+      me?.can.reviewMappings ? null : h("p", { class: "fw-note" }, "閲覧のみです。確認・却下は確認者が行います。"),
+      h("p", { class: "fw-note" }, "確認・却下・取り消しは、全国共通の証跡に記録されます。確認済みを取り消すと、その対応関係を使う項目は事業所での再確認に戻ります。"),
+      h("div", { class: "fw-chips" }, chip("candidate", `確認待ち（${list.counts.candidate}）`), chip("all", `すべて（${list.mappings.length}）`)),
+      visible.length ? h("ul", { class: "fw-hits" }, ...visible.map((m) => mappingCard(m))) : h("p", { class: "fw-empty" }, mappingFilter === "candidate" ? "確認待ちの対応関係はありません。" : "対応関係は登録されていません。"),
+    ]);
+  }
+
   // ── shell ──────────────────────────────────────────────────────────
 
   /**
@@ -608,23 +778,33 @@ export function mountRegulatoryApp(root: HTMLElement, options: RegulatoryAppOpti
   let shownRoute = "";
   async function render() {
     const mine = ++generation;
-    const route = parseRoute(location.hash);
-    const routeKey = JSON.stringify(route);
+    let route = parseRoute(location.hash);
     renderNav(route);
-    if (routeKey !== shownRoute) {
-      clear(main);
-      main.appendChild(h("p", { class: "fw-loading" }, "読み込み中…"));
-    }
     const next = document.createDocumentFragment();
+    let routeKey = JSON.stringify(route);
     try {
       me = await client.me();
+      if (mine !== generation) return;
+      // The platform reviewer only has the mapping screen; office staff never see it.
+      const wanted: Route = me.scope === "platform" ? { screen: "mappings" } : route.screen === "mappings" ? { screen: "updates" } : route;
+      if (wanted.screen !== route.screen) {
+        route = wanted;
+        history.replaceState(null, "", route.screen === "mappings" ? "#/mappings" : "#/");
+        renderNav(route);
+      }
+      routeKey = JSON.stringify(route);
+      if (routeKey !== shownRoute) {
+        clear(main);
+        main.appendChild(h("p", { class: "fw-loading" }, "読み込み中…"));
+      }
       if (route.screen === "updates") await renderUpdates(next);
       else if (route.screen === "review") await renderReview(next, route.patchSetId);
-      else await renderOutput(next, route.patchSetId);
+      else if (route.screen === "output") await renderOutput(next, route.patchSetId);
+      else await renderMappings(next);
     } catch (failure) {
       if (mine !== generation) return;
       clear(main);
-      append(main, [h("h1", { class: "fw-h1" }, "表示できませんでした"), errorBox(failure), h("a", { class: "fw-btn fw-btn-secondary", attrs: { href: "#/" } }, "改定情報に戻る")]);
+      append(main, [h("h1", { class: "fw-h1" }, "表示できませんでした"), errorBox(failure), h("a", { class: "fw-btn fw-btn-secondary", attrs: { href: "#/" } }, "最初の画面に戻る")]);
       shownRoute = "";
       return;
     }

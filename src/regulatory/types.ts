@@ -291,6 +291,8 @@ export interface FieldMapping {
   proposedBy: string;
   verifiedBy: string | null;
   verifiedAt: string | null;
+  /** The reviewer's note on the last decision (verification note, rejection or revocation reason). */
+  reviewNote?: string | null;
 }
 
 // ── Documents and patches ─────────────────────────────────────────────
@@ -431,6 +433,7 @@ export const EVIDENCE_EVENT_TYPES = [
   "mapping_proposed",
   "mapping_verified",
   "mapping_rejected",
+  "mapping_revoked",
   "document_registered",
   "document_version_created",
   "patch_set_created",

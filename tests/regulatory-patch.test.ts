@@ -460,7 +460,7 @@ test("mapping engine: rationale and an official basis are required; validity win
   assert.equal(seeded.validFrom, "2026-04-01");
   assert.equal((await w.mappings.resolve(SHOGU_R8_TEMPLATE_ID, "corp_name", { jurisdiction: CHIYODA, at: "2026-03-31", serviceType: SHOGU_R8_SERVICE })).status, "none");
   assert.equal((await w.mappings.resolve(SHOGU_R8_TEMPLATE_ID, "corp_name", { jurisdiction: CHIYODA, at: "2026-04-01", serviceType: SHOGU_R8_SERVICE })).status, "candidate");
-  await rejectsWith(w.mappings.verify(seeded.mappingId, VERIFIER, seeded.mappingVersion + 5), "duplicate");
+  await rejectsWith(w.mappings.verify(seeded.mappingId, VERIFIER, seeded.mappingVersion + 5), "mapping_status_changed");
 });
 
 const NOTICE_EXCERPT =

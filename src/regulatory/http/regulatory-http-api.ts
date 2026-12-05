@@ -11,10 +11,12 @@ import {
   UnsafeDocumentError,
 } from "../errors.ts";
 import type { FileResult, RegulatoryService } from "../service/regulatory-service.ts";
-import { PATCH_ACTIONS, type PatchActionName } from "../service/views.ts";
+import { MAPPING_ACTIONS, PATCH_ACTIONS, type MappingActionName, type PatchActionName } from "../service/views.ts";
 
 /**
  * Authenticated Regulatory HTTP boundary (`/api/regulatory/tenants/{tenantId}/...`).
+ * The platform reviewer uses the same boundary with tenant `_platform`
+ * (`/api/regulatory/tenants/_platform/mappings`).
  * Same contract as the Care Ops and Framework APIs (ADR 0009): Bearer token →
  * PrincipalAuthenticator → tenant membership; identity is never read from the
  * body; strict paths; GET/POST only; no CORS; no-store; stable error envelope.
@@ -230,6 +232,14 @@ export class RegulatoryHttpApi {
     if (a === "patches" && s.length === 3 && post && (PATCH_ACTIONS as readonly string[]).includes(c!)) {
       const body = await this.body(request);
       return ok({ patch: await svc.act(principalId, tenantId, b!, c as PatchActionName, body) });
+    }
+
+    // Platform side (tenant `_platform` only; the service refuses any other tenant).
+    if (a === "mappings") {
+      if (s.length === 1 && get) return ok(await svc.listMappingsForReview(principalId, tenantId));
+      if (s.length === 3 && post && (MAPPING_ACTIONS as readonly string[]).includes(c!)) {
+        return ok({ mapping: await svc.reviewMapping(principalId, tenantId, b!, c as MappingActionName, await this.body(request)) });
+      }
     }
 
     if (a === "measurements") {

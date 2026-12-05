@@ -54,6 +54,9 @@ export const REGULATORY_UI_CSS = `${FRAMEWORK_UI_CSS}
 .rp-applied summary{gap:12px;flex-wrap:wrap}
 .rp-applied-value{font-weight:400;color:var(--fw-ink);word-break:break-word}
 .rp-applied .rp-item{border:0;padding:4px 0 10px}
+.rp-check{display:flex;gap:10px;align-items:flex-start}
+.rp-check input{width:24px;height:24px;flex:0 0 auto;margin-top:2px}
+.rp-check label{font-weight:700;color:var(--fw-ink)}
 .rp-downloads{display:grid;gap:10px}
 @media (min-width:720px){.rp-downloads{grid-template-columns:1fr 1fr}}
 details>summary{cursor:pointer;font-weight:700;color:var(--fw-navy);min-height:44px;display:flex;align-items:center}

@@ -1,5 +1,15 @@
-import type { DocumentView, MeView, MeasurementKpiView, PatchActionName, PatchSetView, UpdateDetailView, UpdateSummaryView } from "../service/views.ts";
-import type { FieldValue, PatchOperation } from "../types.ts";
+import type {
+  DocumentView,
+  MappingActionName,
+  MappingReviewListView,
+  MeView,
+  MeasurementKpiView,
+  PatchActionName,
+  PatchSetView,
+  UpdateDetailView,
+  UpdateSummaryView,
+} from "../service/views.ts";
+import type { FieldMapping, FieldValue, PatchOperation } from "../types.ts";
 
 /** Error returned by the Regulatory API, with a message written for the operator. */
 export class RegulatoryClientError extends Error {
@@ -26,16 +36,18 @@ export interface DownloadedFile {
  * production) and kept in memory only.
  */
 export class RegulatoryHttpClient {
-  private readonly tenantId: string;
+  private readonly tenantId: () => string;
   private readonly token: () => string | null;
 
-  constructor(options: { tenantId: string; token: () => string | null }) {
-    this.tenantId = options.tenantId;
+  /** `tenantId` may change with the signed-in person (an office, or `_platform` for the reviewer). */
+  constructor(options: { tenantId: string | (() => string); token: () => string | null }) {
+    const tenantId = options.tenantId;
+    this.tenantId = typeof tenantId === "string" ? () => tenantId : tenantId;
     this.token = options.token;
   }
 
   private path(suffix: string): string {
-    return `/api/regulatory/tenants/${encodeURIComponent(this.tenantId)}/${suffix}`;
+    return `/api/regulatory/tenants/${encodeURIComponent(this.tenantId())}/${suffix}`;
   }
 
   private async send(method: "GET" | "POST", suffix: string, body?: { json: unknown } | { bytes: Blob; type: string }): Promise<Response> {
@@ -108,6 +120,13 @@ export class RegulatoryHttpClient {
   }
   report() {
     return this.json<MeasurementKpiView>("GET", "measurements/report");
+  }
+  /** Platform reviewer (tenant `_platform`): national field mappings and their basis. */
+  mappings() {
+    return this.json<MappingReviewListView>("GET", "mappings");
+  }
+  async reviewMapping(mappingId: string, action: MappingActionName, body: { expectedVersion: number; reason?: string; note?: string }) {
+    return (await this.json<{ mapping: FieldMapping }>("POST", `mappings/${encodeURIComponent(mappingId)}/${action}`, body)).mapping;
   }
 
   async download(suffix: string): Promise<DownloadedFile> {

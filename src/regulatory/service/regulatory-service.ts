@@ -7,13 +7,15 @@ import { RegulatoryNotFoundError, RegulatoryValidationError } from "../errors.ts
 import { PLATFORM_TENANT, type EvidenceTrail } from "../evidence/evidence-trail.ts";
 import { evidenceBundleJson, patchHistoryCsv, patchHistoryJson } from "../export/exporter.ts";
 import { buildMeasurementReport, COUNTERS, HYPOTHESES, MEASURED_TASKS, type HypothesisId, type MeasuredTask, type MeasurementRecord, type TechnicalKpis } from "../metrics/measurement.ts";
-import type { PatchEngine } from "../patch/patch-engine.ts";
+import type { MappingEngine } from "../mapping/mapping-engine.ts";
+import { pickFieldDiff, type PatchEngine } from "../patch/patch-engine.ts";
 import type { SourceRegistry } from "../registry/source-registry.ts";
 import { STATUS_LABEL } from "../review/workflow.ts";
 import type { RegulatoryStore } from "../store/types.ts";
 import {
   PATCH_STATUSES,
   type DocumentTemplate,
+  type FieldMapping,
   type FieldValue,
   type Jurisdiction,
   type ManagedDocument,
@@ -30,8 +32,13 @@ import {
   CARRY_POLICY_LABEL,
   DIFF_KIND_LABEL,
   LEGAL_FORCE_TEXT,
+  MAPPING_STATUS_LABEL,
   VERSION_REASON_LABEL,
   type DiffView,
+  type MappingActionName,
+  type MappingFieldView,
+  type MappingReviewListView,
+  type MappingReviewView,
   type DocumentView,
   type FormChangesView,
   type MeasurementKpiView,
@@ -62,6 +69,20 @@ export const REGULATORY_ROLES = {
 } as const satisfies Record<string, readonly StaffRole[]>;
 type Capability = keyof typeof REGULATORY_ROLES;
 
+/**
+ * Platform side (members of the `_platform` tenant): national field mappings
+ * are proposed by the profile author and verified by a different person
+ * (監修者). Office tenants never verify national mappings, and the platform
+ * tenant holds no office documents.
+ *  - read:   supervisor, auditor — see every mapping with its basis
+ *  - review: supervisor — verify, reject, revoke
+ */
+export const PLATFORM_ROLES = {
+  read: ["supervisor", "auditor"],
+  review: ["supervisor"],
+} as const satisfies Record<string, readonly StaffRole[]>;
+type PlatformCapability = keyof typeof PLATFORM_ROLES;
+
 const OPEN: readonly PatchStatus[] = ["DETECTED", "MAPPED", "PATCH_PROPOSED", "REVIEW_REQUIRED"];
 const KIND_ORDER: Record<RegulatoryDiff["kind"], number> = { ADD: 0, UNKNOWN: 1, MODIFY: 2, DELETE: 3, EFFECTIVE_DATE_CHANGE: 4, RENUMBER: 5, MOVE: 6, FORMAT_ONLY: 7 };
 const MAX_TEXT = 2000;
@@ -90,6 +111,10 @@ function sheetOf(location: string | null): string | null {
 
 function has(membership: TenantMembership, capability: Capability): boolean {
   return membership.roles.some((role) => (REGULATORY_ROLES[capability] as readonly string[]).includes(role));
+}
+
+function hasPlatform(membership: TenantMembership, capability: PlatformCapability): boolean {
+  return membership.roles.some((role) => (PLATFORM_ROLES[capability] as readonly string[]).includes(role));
 }
 
 function text(value: unknown, name: string, max: number, required = true): string | null {
@@ -124,6 +149,7 @@ export class RegulatoryService {
   private readonly store: RegulatoryStore;
   private readonly registry: SourceRegistry;
   private readonly patches: PatchEngine;
+  private readonly mappings: MappingEngine;
   private readonly evidence: EvidenceTrail;
   private readonly memberships: TenantMembershipDirectory;
   private readonly now: () => Date;
@@ -132,6 +158,7 @@ export class RegulatoryService {
     store: RegulatoryStore;
     registry: SourceRegistry;
     patches: PatchEngine;
+    mappings: MappingEngine;
     evidence: EvidenceTrail;
     memberships: TenantMembershipDirectory;
     now?: () => Date;
@@ -139,21 +166,36 @@ export class RegulatoryService {
     this.store = options.store;
     this.registry = options.registry;
     this.patches = options.patches;
+    this.mappings = options.mappings;
     this.evidence = options.evidence;
     this.memberships = options.memberships;
     this.now = options.now ?? (() => new Date());
   }
 
   private async member(principalId: string, tenantId: string, capability: Capability): Promise<TenantMembership> {
+    // The platform tenant reviews national rules; it holds no office documents.
+    if (tenantId === PLATFORM_TENANT) throw new CaseAccessDeniedError("command_forbidden");
     const membership = await this.memberships.findByPrincipal(tenantId, principalId);
     assertActiveMembership(membership);
     if (!has(membership, capability)) throw new CaseAccessDeniedError("command_forbidden");
     return membership;
   }
 
+  private async platformMember(principalId: string, tenantId: string, capability: PlatformCapability): Promise<TenantMembership> {
+    if (tenantId !== PLATFORM_TENANT) throw new RegulatoryNotFoundError("route not found");
+    const membership = await this.memberships.findByPrincipal(PLATFORM_TENANT, principalId);
+    assertActiveMembership(membership);
+    if (!hasPlatform(membership, capability)) throw new CaseAccessDeniedError("command_forbidden");
+    return membership;
+  }
+
   async me(principalId: string, tenantId: string): Promise<MeView> {
+    if (tenantId === PLATFORM_TENANT) {
+      const m = await this.platformMember(principalId, tenantId, "read");
+      return { tenantId, scope: "platform", actorId: m.actorId, roles: [...m.roles], can: { prepare: false, decide: false, measure: false, reviewMappings: hasPlatform(m, "review") } };
+    }
     const m = await this.member(principalId, tenantId, "read");
-    return { tenantId, actorId: m.actorId, roles: [...m.roles], can: { prepare: has(m, "prepare"), decide: has(m, "decide"), measure: has(m, "measure") } };
+    return { tenantId, scope: "tenant", actorId: m.actorId, roles: [...m.roles], can: { prepare: has(m, "prepare"), decide: has(m, "decide"), measure: has(m, "measure"), reviewMappings: false } };
   }
 
   // ── sources ────────────────────────────────────────────────────────
@@ -552,6 +594,114 @@ export class RegulatoryService {
       }),
     );
     return { bytes, fileName: `evidence_${slug(patchSetId)}.json`, mediaType: "application/json; charset=utf-8" };
+  }
+
+  // ── platform: 対応関係の確認（全国共通・監修者） ─────────────────────
+
+  private fieldView(template: DocumentTemplate, fieldId: string): MappingFieldView | null {
+    const field = template.fields.find((f) => f.fieldId === fieldId);
+    if (!field) return null;
+    return {
+      templateId: template.templateId,
+      templateTitle: template.title,
+      fieldId: field.fieldId,
+      label: field.label,
+      fieldPath: field.fieldPath,
+      officialLabels: field.anchors.map((a) => ({ ref: a.ref, text: a.text })),
+      note: field.note,
+    };
+  }
+
+  private mappingActions(m: TenantMembership, mapping: FieldMapping): { allowed: MappingActionName[]; blocked: string | null } {
+    if (!hasPlatform(m, "review")) return { allowed: [], blocked: null };
+    if (mapping.reviewStatus === "verified") return { allowed: ["revoke", "reject"], blocked: null };
+    if (mapping.reviewStatus === "rejected") return { allowed: [], blocked: null };
+    if (mapping.proposedBy === m.actorId) return { allowed: ["reject"], blocked: "提案者本人のため、確認済みにはできません（別の確認者が確認します）。" };
+    if (!mapping.sourceReference) return { allowed: ["reject"], blocked: "根拠資料が対応付けられていないため、確認済みにはできません。" };
+    return { allowed: ["verify", "reject"], blocked: null };
+  }
+
+  private async mappingView(m: TenantMembership, mapping: FieldMapping, diffsFor: (templateId: string) => Promise<RegulatoryDiff[]>): Promise<MappingReviewView | null> {
+    const target = await this.store.getTemplate(mapping.documentTemplateId);
+    if (!target) return null;
+    const targetField = this.fieldView(target, mapping.fieldId);
+    if (!targetField) return null;
+    const fromTemplate = mapping.fromTemplateId ? await this.store.getTemplate(mapping.fromTemplateId) : null;
+    const from = fromTemplate && mapping.fromFieldId ? this.fieldView(fromTemplate, mapping.fromFieldId) : null;
+    const requirement = mapping.requirementId ? ((await this.store.listRequirements()).find((r) => r.requirementId === mapping.requirementId) ?? null) : null;
+    const field = target.fields.find((f) => f.fieldId === mapping.fieldId)!;
+    const diff = pickFieldDiff(await diffsFor(target.templateId), [field.fieldPath, ...field.anchors.map((a) => a.ref)]);
+    const actions = this.mappingActions(m, mapping);
+    return {
+      mappingId: mapping.mappingId,
+      mappingVersion: mapping.mappingVersion,
+      reviewStatus: mapping.reviewStatus,
+      statusLabel: MAPPING_STATUS_LABEL[mapping.reviewStatus],
+      carryPolicy: mapping.carryPolicy,
+      policyLabel: CARRY_POLICY_LABEL[mapping.carryPolicy],
+      rationale: mapping.rationale,
+      target: targetField,
+      from,
+      requirement: requirement ? { requirementId: requirement.requirementId, summary: requirement.summary, locator: requirement.locator } : null,
+      source: await this.link(mapping.sourceReference),
+      diff: diff ? await this.diffView(diff) : null,
+      jurisdiction: mapping.jurisdiction,
+      serviceType: mapping.serviceType,
+      validFrom: mapping.validFrom,
+      validTo: mapping.validTo,
+      proposedBy: mapping.proposedBy,
+      verifiedBy: mapping.verifiedBy,
+      verifiedAt: mapping.verifiedAt,
+      reviewNote: mapping.reviewNote ?? null,
+      allowedActions: actions.allowed,
+      blockedReason: actions.blocked,
+    };
+  }
+
+  /** Every national/local field mapping with its official basis, for the platform reviewer. */
+  async listMappingsForReview(principalId: string, tenantId: string): Promise<MappingReviewListView> {
+    const m = await this.platformMember(principalId, tenantId, "read");
+    const updates = await this.store.listUpdates();
+    const diffCache = new Map<string, RegulatoryDiff[]>();
+    const diffsFor = async (templateId: string) => {
+      if (!diffCache.has(templateId)) {
+        const template = await this.store.getTemplate(templateId);
+        const out: RegulatoryDiff[] = [];
+        for (const u of updates) {
+          if (u.fromRevisionId && template?.officialRevisionIds.includes(u.toRevisionId)) out.push(...(await this.store.listDiffs({ fromRevisionId: u.fromRevisionId, toRevisionId: u.toRevisionId })));
+        }
+        diffCache.set(templateId, out);
+      }
+      return diffCache.get(templateId)!;
+    };
+    const templates = new Map((await this.store.listTemplates()).map((t) => [t.templateId, t]));
+    const order = (mapping: FieldMapping) => templates.get(mapping.documentTemplateId)?.fields.findIndex((f) => f.fieldId === mapping.fieldId) ?? -1;
+    const all = (await this.store.listMappings()).sort((a, b) => a.documentTemplateId.localeCompare(b.documentTemplateId) || order(a) - order(b) || a.mappingId.localeCompare(b.mappingId));
+    const views: MappingReviewView[] = [];
+    for (const mapping of all) {
+      const view = await this.mappingView(m, mapping, diffsFor);
+      if (view) views.push(view);
+    }
+    return {
+      mappings: views,
+      counts: { candidate: all.filter((x) => x.reviewStatus === "candidate").length, verified: all.filter((x) => x.reviewStatus === "verified").length, rejected: all.filter((x) => x.reviewStatus === "rejected").length },
+    };
+  }
+
+  /** 確認済みにする・却下・確認の取り消し (four-eyes against the proposer is enforced by the engine). */
+  async reviewMapping(principalId: string, tenantId: string, mappingId: string, action: MappingActionName, input: Record<string, unknown>): Promise<FieldMapping> {
+    const m = await this.platformMember(principalId, tenantId, "review");
+    const expected = input.expectedVersion;
+    if (typeof expected !== "number" || !Number.isInteger(expected) || expected < 1) throw new RegulatoryValidationError("expectedVersion が正しくありません。");
+    switch (action) {
+      case "verify":
+        return this.mappings.verify(mappingId, m.actorId, expected, text(input.note, "確認メモ", 1000, false));
+      case "reject":
+        return this.mappings.reject(mappingId, m.actorId, expected, text(input.reason, "却下の理由", 1000)!);
+      case "revoke":
+        return this.mappings.revoke(mappingId, m.actorId, expected, text(input.reason, "取り消しの理由", 1000)!);
+    }
+    throw new RegulatoryValidationError("unknown action");
   }
 
   // ── measurement (指示書 §16) ──────────────────────────────────────

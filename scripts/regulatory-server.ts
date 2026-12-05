@@ -79,7 +79,10 @@ if ((await store.listRevisions("mhlw:shogu:plan-r8")).length === 0) {
   console.log(`記録済みの公式資料を読み込みました（${outcomes.length} 件）。`);
 }
 
-const { revisions } = await installShoguR8UseCase(module, { author: "platform:profile-author", verifier: "platform:kanshusha-kakuu" });
+// --unverified-mappings: the national field mappings stay `candidate` until the
+// 監修者 persona verifies them on the review screen (#/mappings).
+const verifier = process.argv.includes("--unverified-mappings") ? null : "platform:kanshusha-kakuu";
+const { revisions } = await installShoguR8UseCase(module, { author: "platform:profile-author", verifier });
 const sample = buildFictionalR6Document(await module.registry.readOriginal(revisions.r6));
 mkdirSync(join(dataDir, "samples"), { recursive: true });
 const samplePath = join(dataDir, "samples", "shogu-plan-r6_fictional-houmon-kaigo.xlsx");
@@ -154,7 +157,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === "/" || url.pathname === "/index.html") return send(res, 200, INDEX, "text/html; charset=utf-8", { "content-security-policy": CSP });
     if (url.pathname === "/styles.css") return send(res, 200, readFileSync(join(uiDir, "styles.css")), "text/css; charset=utf-8");
     if (url.pathname === "/local/personas") {
-      const payload = { tenantId: LOCAL_TENANT, personas: personas.personas.map((p) => ({ id: p.principalId, label: p.label, roleLabel: p.roleLabel, token: p.token })) };
+      const payload = { tenantId: LOCAL_TENANT, personas: personas.personas.map((p) => ({ id: p.principalId, label: p.label, roleLabel: p.roleLabel, tenantId: p.tenantId, token: p.token })) };
       return send(res, 200, JSON.stringify(payload), "application/json; charset=utf-8");
     }
     if (url.pathname.startsWith("/engine/") && url.pathname.endsWith(".js")) {
@@ -172,5 +175,6 @@ const server = createServer(async (req, res) => {
 server.listen(port, "127.0.0.1", () => {
   console.log(`REGULATORY PATCH 検証サーバー: http://127.0.0.1:${port}/`);
   console.log(`架空の記入済み書類（アップロード用）: ${samplePath}`);
-  console.log("操作する人は画面右上で切り替えられます（事務担当・管理者・監査担当、すべて架空）。");
+  console.log("操作する人は画面右上で切り替えられます（事務担当・管理者・監査担当・監修者、すべて架空）。");
+  if (!verifier) console.log("対応関係は未確認の状態です。監修者（架空）に切り替えて「対応関係の確認」で確認してください。");
 });

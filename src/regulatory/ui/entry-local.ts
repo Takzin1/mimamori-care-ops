@@ -7,6 +7,8 @@ import { RegulatoryHttpClient } from "./client.ts";
  * `/local/personas` endpoint; the token stays in memory.
  */
 interface LocalPersonaPayload extends PersonaOption {
+  /** The office tenant, or `_platform` for the national-rule reviewer. */
+  tenantId: string;
   token: string;
 }
 
@@ -16,7 +18,8 @@ if (root) {
   const { tenantId, personas } = (await response.json()) as { tenantId: string; personas: LocalPersonaPayload[] };
   let current = sessionStorage.getItem("rp-persona") ?? personas[0]?.id ?? null;
   if (!personas.some((p) => p.id === current)) current = personas[0]?.id ?? null;
-  const client = new RegulatoryHttpClient({ tenantId, token: () => personas.find((p) => p.id === current)?.token ?? null });
+  const persona = () => personas.find((p) => p.id === current);
+  const client = new RegulatoryHttpClient({ tenantId: () => persona()?.tenantId ?? tenantId, token: () => persona()?.token ?? null });
   const app = mountRegulatoryApp(root, {
     client,
     personas: personas.map(({ id, label, roleLabel }) => ({ id, label, roleLabel })),

@@ -4,6 +4,7 @@ import type {
   FieldValue,
   Jurisdiction,
   LegalForce,
+  MappingReviewStatus,
   PatchOperation,
   PatchStatus,
   DocumentVersionReason,
@@ -62,9 +63,71 @@ export const PATCH_ACTION_LABEL: Record<PatchActionName, string> = {
 
 export interface MeView {
   tenantId: string;
+  /** `platform`: a member of the platform tenant, who reviews national mappings (no office documents). */
+  scope: "tenant" | "platform";
   actorId: string;
   roles: string[];
-  can: { prepare: boolean; decide: boolean; measure: boolean };
+  can: { prepare: boolean; decide: boolean; measure: boolean; reviewMappings: boolean };
+}
+
+export const MAPPING_ACTIONS = ["verify", "reject", "revoke"] as const;
+export type MappingActionName = (typeof MAPPING_ACTIONS)[number];
+
+export const MAPPING_ACTION_LABEL: Record<MappingActionName, string> = {
+  verify: "確認済みにする",
+  reject: "却下",
+  revoke: "確認を取り消す",
+};
+
+export const MAPPING_STATUS_LABEL: Record<MappingReviewStatus, string> = {
+  candidate: "確認待ち",
+  verified: "確認済み",
+  rejected: "却下",
+};
+
+/** One field of an official form, with the label text pinned in the official file. */
+export interface MappingFieldView {
+  templateId: string;
+  templateTitle: string;
+  fieldId: string;
+  label: string;
+  fieldPath: string;
+  /** Label cells of the official form (cell and the text it must contain). */
+  officialLabels: Array<{ ref: string; text: string }>;
+  note: string | null;
+}
+
+/** A national field mapping as the platform reviewer (監修者) sees it. */
+export interface MappingReviewView {
+  mappingId: string;
+  mappingVersion: number;
+  reviewStatus: MappingReviewStatus;
+  statusLabel: string;
+  carryPolicy: CarryPolicy;
+  policyLabel: string;
+  rationale: string;
+  target: MappingFieldView;
+  from: MappingFieldView | null;
+  requirement: { requirementId: string; summary: string; locator: string } | null;
+  source: SourceLinkView | null;
+  /** The official form change at the target field, when the diff found one. */
+  diff: DiffView | null;
+  jurisdiction: Jurisdiction;
+  serviceType: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  proposedBy: string;
+  verifiedBy: string | null;
+  verifiedAt: string | null;
+  reviewNote: string | null;
+  allowedActions: MappingActionName[];
+  /** Why this reviewer cannot verify it (shown instead of the button). */
+  blockedReason: string | null;
+}
+
+export interface MappingReviewListView {
+  mappings: MappingReviewView[];
+  counts: Record<MappingReviewStatus, number>;
 }
 
 export interface SourceLinkView {

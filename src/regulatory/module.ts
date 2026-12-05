@@ -24,7 +24,7 @@ export function createRegulatoryModule(options: { store: RegulatoryStore; blobs:
   const diffEngine = new RegulatoryDiffEngine({ registry, store, evidence });
   const mappings = new MappingEngine({ store, registry, evidence, now });
   const patches = new PatchEngine({ store, blobs, registry, mappings, evidence, now });
-  const service = new RegulatoryService({ store, registry, patches, evidence, memberships, now });
+  const service = new RegulatoryService({ store, registry, patches, mappings, evidence, memberships, now });
   return {
     store,
     blobs,

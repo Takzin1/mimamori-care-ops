@@ -30,6 +30,7 @@ export type RegulatoryConflictReason =
   | "target_cell_has_formula"
   | "target_value_changed"
   | "self_verification"
+  | "mapping_status_changed"
   | "template_mismatch"
   | "patch_on_hold"
   | "unintended_change"

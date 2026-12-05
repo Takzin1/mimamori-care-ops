@@ -113,25 +113,61 @@ export class MappingEngine {
     return mapping;
   }
 
-  async verify(mappingId: string, actorId: string, expectedVersion: number): Promise<FieldMapping> {
+  private async requireMapping(mappingId: string, expectedVersion: number): Promise<FieldMapping> {
     const mapping = await this.store.getMapping(mappingId);
     if (!mapping) throw new RegulatoryNotFoundError("mapping not found");
-    if (mapping.reviewStatus !== "candidate") throw new RegulatoryConflictError("patch_status_changed", "確認待ちの対応関係ではありません。");
-    if (mapping.proposedBy === actorId) throw new RegulatoryConflictError("self_verification", "提案者本人は対応関係を確認済みにできません。");
-    if (!mapping.sourceReference) throw new RegulatoryValidationError("根拠資料のない対応関係は確認済みにできません。");
-    const next: FieldMapping = { ...mapping, reviewStatus: "verified", verifiedBy: actorId, verifiedAt: this.now().toISOString(), mappingVersion: mapping.mappingVersion + 1 };
-    await this.store.putMapping(next, expectedVersion);
-    await this.evidence.record(PLATFORM_TENANT, "mapping_verified", actorId, mappingId, { fieldId: next.fieldId, carryPolicy: next.carryPolicy, mappingVersion: next.mappingVersion, sourceReference: next.sourceReference });
+    if (mapping.mappingVersion !== expectedVersion) throw new RegulatoryConflictError("mapping_status_changed", "他の人が先に更新しました。画面を読み込み直してください。");
+    return mapping;
+  }
+
+  private async save(next: FieldMapping, expectedVersion: number): Promise<FieldMapping> {
+    try {
+      await this.store.putMapping(next, expectedVersion);
+    } catch (failure) {
+      if (failure instanceof RegulatoryConflictError) throw new RegulatoryConflictError("mapping_status_changed", "他の人が先に更新しました。画面を読み込み直してください。");
+      throw failure;
+    }
     return next;
   }
 
+  /**
+   * 確認: a person other than the proposer confirms the correspondence and
+   * its official basis. Only verified mappings may drive a patch.
+   */
+  async verify(mappingId: string, actorId: string, expectedVersion: number, note: string | null = null): Promise<FieldMapping> {
+    const mapping = await this.requireMapping(mappingId, expectedVersion);
+    if (mapping.reviewStatus !== "candidate") throw new RegulatoryConflictError("mapping_status_changed", "確認待ちの対応関係ではありません。");
+    if (mapping.proposedBy === actorId) throw new RegulatoryConflictError("self_verification", "提案者本人は対応関係を確認済みにできません。");
+    if (!mapping.sourceReference) throw new RegulatoryValidationError("根拠資料のない対応関係は確認済みにできません。");
+    const next: FieldMapping = { ...mapping, reviewStatus: "verified", verifiedBy: actorId, verifiedAt: this.now().toISOString(), mappingVersion: mapping.mappingVersion + 1, reviewNote: note };
+    await this.save(next, expectedVersion);
+    await this.evidence.record(PLATFORM_TENANT, "mapping_verified", actorId, mappingId, { fieldId: next.fieldId, carryPolicy: next.carryPolicy, mappingVersion: next.mappingVersion, sourceReference: next.sourceReference, note });
+    return next;
+  }
+
+  /** 却下: the correspondence is wrong. A rejected mapping never drives a patch. */
   async reject(mappingId: string, actorId: string, expectedVersion: number, reason: string): Promise<FieldMapping> {
-    const mapping = await this.store.getMapping(mappingId);
-    if (!mapping) throw new RegulatoryNotFoundError("mapping not found");
     if (!reason.trim()) throw new RegulatoryValidationError("却下の理由を入力してください。");
-    const next: FieldMapping = { ...mapping, reviewStatus: "rejected", verifiedBy: actorId, verifiedAt: this.now().toISOString(), mappingVersion: mapping.mappingVersion + 1 };
-    await this.store.putMapping(next, expectedVersion);
-    await this.evidence.record(PLATFORM_TENANT, "mapping_rejected", actorId, mappingId, { reason });
+    const mapping = await this.requireMapping(mappingId, expectedVersion);
+    if (mapping.reviewStatus === "rejected") throw new RegulatoryConflictError("mapping_status_changed", "すでに却下されています。");
+    const next: FieldMapping = { ...mapping, reviewStatus: "rejected", verifiedBy: actorId, verifiedAt: this.now().toISOString(), mappingVersion: mapping.mappingVersion + 1, reviewNote: reason };
+    await this.save(next, expectedVersion);
+    await this.evidence.record(PLATFORM_TENANT, "mapping_rejected", actorId, mappingId, { previousStatus: mapping.reviewStatus, mappingVersion: next.mappingVersion, reason });
+    return next;
+  }
+
+  /**
+   * 確認の取り消し: a verified mapping goes back to `candidate` and needs a
+   * new verification. Items already approved on it are sent back to review
+   * when they are applied (the patch engine re-checks the mapping).
+   */
+  async revoke(mappingId: string, actorId: string, expectedVersion: number, reason: string): Promise<FieldMapping> {
+    if (!reason.trim()) throw new RegulatoryValidationError("取り消しの理由を入力してください。");
+    const mapping = await this.requireMapping(mappingId, expectedVersion);
+    if (mapping.reviewStatus !== "verified") throw new RegulatoryConflictError("mapping_status_changed", "確認済みの対応関係ではありません。");
+    const next: FieldMapping = { ...mapping, reviewStatus: "candidate", verifiedBy: null, verifiedAt: null, mappingVersion: mapping.mappingVersion + 1, reviewNote: reason };
+    await this.save(next, expectedVersion);
+    await this.evidence.record(PLATFORM_TENANT, "mapping_revoked", actorId, mappingId, { previouslyVerifiedBy: mapping.verifiedBy, mappingVersion: next.mappingVersion, reason });
     return next;
   }
 
