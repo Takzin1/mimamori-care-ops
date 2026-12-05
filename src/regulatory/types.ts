@@ -239,6 +239,12 @@ export interface FieldDefinition {
   serviceTypes: string[];
   /** Note shown to reviewers (plain Japanese). */
   note: string | null;
+  /**
+   * Digit-per-cell input boxes (e.g. 郵便番号 written one digit per cell):
+   * the value is the concatenation of these cells, one character each.
+   * When set, `fieldPath` is the first of them.
+   */
+  cells?: string[];
 }
 
 export interface DocumentTemplate {
@@ -298,6 +304,8 @@ export interface ManagedDocument {
   currentVersion: number;
   /** Fictional data only during the MVP; the UI says so. */
   synthetic: boolean;
+  /** 指定権者の区分。null = 不明（自治体独自ルールがある項目は保留になる）。 */
+  jurisdiction: Jurisdiction | null;
   createdBy: string;
   createdAt: string;
 }
@@ -363,6 +371,10 @@ export interface PatchOperation {
   reviewReasons: string[];
   /** 修正理由（なぜ変わるか）— deterministic text from mapping + diff. */
   rationale: string;
+  /** Reason given by a person for 却下・保留・修正. */
+  decisionNote: string | null;
+  /** Carry policy of the mapping at proposal time (null = no verified mapping). */
+  carryPolicy: CarryPolicy | null;
   approvalStatus: "pending" | "approved" | "rejected";
   approvedBy: string | null;
   approvedAt: string | null;
@@ -393,8 +405,12 @@ export interface PatchSet {
 export interface RegulatoryUpdate {
   updateId: string;
   title: string;
+  /** 公表日（この MVP では通知の発出日。何の日付かは publishedAtBasis に明記）。 */
   publishedAt: string | null;
+  publishedAtBasis: string | null;
+  /** 適用開始日と、その根拠箇所。 */
   effectiveAt: string | null;
+  effectiveAtBasis: string | null;
   serviceTypes: string[];
   jurisdiction: Jurisdiction;
   fromRevisionId: string | null;

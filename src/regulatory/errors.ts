@@ -31,6 +31,8 @@ export type RegulatoryConflictReason =
   | "target_value_changed"
   | "self_verification"
   | "template_mismatch"
+  | "patch_on_hold"
+  | "unintended_change"
   | "duplicate";
 
 export class RegulatoryConflictError extends Error {
