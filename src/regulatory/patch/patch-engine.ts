@@ -63,6 +63,37 @@ export function diffCovers(diff: RegulatoryDiff, path: string): boolean {
 
 const DIFF_PRIORITY: Record<RegulatoryDiff["kind"], number> = { ADD: 0, UNKNOWN: 1, MODIFY: 2, EFFECTIVE_DATE_CHANGE: 3, DELETE: 4, RENUMBER: 5, MOVE: 6, FORMAT_ONLY: 7 };
 
+/** Number of cells a diff's location covers (bulk diffs such as 「数式の変更 N 件」 cover many). */
+function diffSpan(diff: RegulatoryDiff): number {
+  const location = diff.location.after ?? "";
+  const bang = location.indexOf("!");
+  if (bang < 0) return Number.MAX_SAFE_INTEGER;
+  let cells = 0;
+  for (const ref of location.slice(bang + 1).split(/\s+/).filter(Boolean)) {
+    try {
+      const r = parseRange(ref);
+      cells += (r.bottom - r.top + 1) * (r.right - r.left + 1);
+    } catch {
+      return Number.MAX_SAFE_INTEGER;
+    }
+  }
+  return cells;
+}
+
+/**
+ * The diff shown next to a field: the most specific one covering the field or
+ * its label (fewest cells), then by kind. A bulk change that merely spans the
+ * cell must not stand in for the field's own change.
+ */
+export function pickFieldDiff(diffs: RegulatoryDiff[], anchors: string[]): RegulatoryDiff | null {
+  return (
+    diffs
+      .filter((d) => anchors.some((p) => diffCovers(d, p)))
+      .map((d) => ({ d, span: diffSpan(d) }))
+      .sort((a, b) => a.span - b.span || DIFF_PRIORITY[a.d.kind] - DIFF_PRIORITY[b.d.kind])[0]?.d ?? null
+  );
+}
+
 /**
  * Document Patch Engine — minimal, reversible changes to a document.
  *
@@ -301,7 +332,7 @@ export class PatchEngine {
     const at = this.now().toISOString();
     const resolution = await this.mappings.resolve(ctx.toTemplate.templateId, field.fieldId, { jurisdiction: ctx.jurisdiction, at: ctx.update.effectiveAt, serviceType: ctx.patchSet.serviceType });
     const anchors = [field.fieldPath, ...field.anchors.map((a) => a.ref)];
-    const diff = ctx.diffs.filter((d) => anchors.some((p) => diffCovers(d, p))).sort((a, b) => DIFF_PRIORITY[a.kind] - DIFF_PRIORITY[b.kind])[0] ?? null;
+    const diff = pickFieldDiff(ctx.diffs, anchors);
     const beforeValue = ctx.targetDoc.read(field);
     const base = {
       tenantId: ctx.tenantId,
@@ -350,7 +381,7 @@ export class PatchEngine {
       if (oldValue === null) return null; // nothing to carry; the field stays as in the official form
       const problems = validateFieldValue(field, oldValue, ctx.targetDoc);
       const fromLabel = fromField?.label ?? field.label;
-      const rationale = `改定後の公式様式に切り替えるため、旧様式の「${fromLabel}」の記入内容を「${field.label}」へ転記します。理由：${mapping.rationale}`;
+      const rationale = `改定後の公式様式に切り替えるため、旧様式の「${fromLabel}」の記入内容を「${field.label}」へ転記します。対応関係：${mapping.rationale}`;
       if (problems.length) {
         return { ...base, operation: "set", afterValue: null, suggestedValue: oldValue, mappingId: mapping.mappingId, carryPolicy: "carry", sourceReference: reference, status: "REVIEW_REQUIRED", reviewReasons: [...problems.map((p) => `旧様式の値をそのまま使えません：${p}`), ...diffReasons, ...note], rationale };
       }

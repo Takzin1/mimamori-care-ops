@@ -14,7 +14,11 @@
     "test:demo": "node --check demo/responder-console/app.js && node scripts/build-framework-demo.ts",
     "build:framework-demo": "node scripts/build-framework-demo.ts",
     "preflight:staging": "node scripts/staging-preflight.ts",
-    "config:validate": "node scripts/deployment-config-validate.ts"
+    "config:validate": "node scripts/deployment-config-validate.ts",
+    "regulatory:fetch": "node scripts/regulatory-fetch.ts",
+    "regulatory:server": "node scripts/regulatory-server.ts",
+    "regulatory:demo": "node scripts/regulatory-server.ts --offline-fixtures --seed-document",
+    "regulatory:e2e": "node scripts/regulatory-e2e.ts"
   },
   "devDependencies": {
     "typescript": "5.9.2"

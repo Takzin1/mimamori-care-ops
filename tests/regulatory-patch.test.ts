@@ -11,7 +11,7 @@ import { MappingEngine } from "../src/regulatory/mapping/mapping-engine.ts";
 import { SHOGU_R6_TEMPLATE, SHOGU_R6_TEMPLATE_ID, SHOGU_R8_TEMPLATE, SHOGU_R8_TEMPLATE_ID } from "../src/regulatory/mapping/profiles/shogu-plan.ts";
 import { verifyTemplate } from "../src/regulatory/mapping/template-verify.ts";
 import { openWorkbook } from "../src/regulatory/parsers/xlsx.ts";
-import { PatchEngine } from "../src/regulatory/patch/patch-engine.ts";
+import { PatchEngine, pickFieldDiff } from "../src/regulatory/patch/patch-engine.ts";
 import { InMemoryBlobStore } from "../src/regulatory/registry/blob-store.ts";
 import { SourceRegistry } from "../src/regulatory/registry/source-registry.ts";
 import { SOURCE_CATALOG } from "../src/regulatory/sources/catalog.ts";
@@ -19,7 +19,7 @@ import { PoliteFetcher } from "../src/regulatory/sources/fetcher.ts";
 import { fixtureFetch } from "../src/regulatory/sources/fixture-fetch.ts";
 import { ingestCatalog } from "../src/regulatory/sources/ingest.ts";
 import { InMemoryRegulatoryStore } from "../src/regulatory/store/in-memory-store.ts";
-import type { FieldDefinition, FieldValue, Jurisdiction, PatchOperation } from "../src/regulatory/types.ts";
+import type { FieldDefinition, FieldValue, Jurisdiction, PatchOperation, RegulatoryDiff } from "../src/regulatory/types.ts";
 import { buildFictionalR6Document, FICTIONAL_R6_VALUES, installShoguR8UseCase, SHOGU_R8_SERVICE, SHOGU_R8_UPDATE_ID } from "../src/regulatory/usecases/shogu-r8.ts";
 import { sha256Hex } from "../src/regulatory/util/text.ts";
 import { buildXlsx } from "./support/xlsx-builder.ts";
@@ -502,4 +502,20 @@ test("LLM assist output is only a candidate: ungrounded, unknown, decision-like 
   assert.equal(byLabel.get("corp_name"), "carry");
   assert.equal(byLabel.get("corp_number"), "manual_entry");
   assert.notEqual(byLabel.get("fac_kasan_units"), "carry");
+});
+
+test("a field is linked to its own change, not to a bulk change that merely spans its cell", () => {
+  const ref = { revisionId: "rev:x", sourceId: "src:x", locator: null, contentHash: "0".repeat(64) } as unknown as RegulatoryDiff["sourceReference"];
+  const diff = (diffId: string, kind: RegulatoryDiff["kind"], after: string): RegulatoryDiff => ({
+    diffId, fromRevisionId: "rev:old", toRevisionId: "rev:new", kind, location: { before: null, after, label: diffId },
+    beforeText: null, afterText: null, serviceTypes: [], effectiveAt: null, sourceReference: ref, previousReference: null,
+    requiresHumanReview: kind === "UNKNOWN", reviewReason: null, count: 1, similarity: null,
+  });
+  const bulk = diff("formulas-819", "UNKNOWN", "基本情報入力シート!AB10:AE60 L20:L30");
+  const own = diff("email-moved", "MOVE", "基本情報入力シート!L26");
+  const label = diff("email-label", "MODIFY", "基本情報入力シート!B26");
+  assert.equal(pickFieldDiff([bulk, own], ["基本情報入力シート!L26"])?.diffId, "email-moved");
+  assert.equal(pickFieldDiff([bulk, own, label], ["基本情報入力シート!L26", "基本情報入力シート!B26"])?.diffId, "email-label", "equal span: the kind order decides");
+  assert.equal(pickFieldDiff([bulk], ["基本情報入力シート!L26"])?.diffId, "formulas-819", "a bulk change is still shown when nothing narrower exists");
+  assert.equal(pickFieldDiff([own], ["別シート!L26"]), null);
 });

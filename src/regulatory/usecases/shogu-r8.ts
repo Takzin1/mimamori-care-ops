@@ -5,7 +5,7 @@ import type { MappingEngine } from "../mapping/mapping-engine.ts";
 import { SHOGU_R6_TEMPLATE, SHOGU_R6_TEMPLATE_ID, SHOGU_R6_TO_R8_SEEDS, SHOGU_R8_TEMPLATE_ID, SHOGU_REQUIREMENTS, SHOGU_TEMPLATES } from "../mapping/profiles/shogu-plan.ts";
 import type { SourceRegistry } from "../registry/source-registry.ts";
 import type { RegulatoryStore } from "../store/types.ts";
-import type { FieldMapping, FieldValue, RegulatoryUpdate } from "../types.ts";
+import type { FieldMapping, FieldValue, RegulatoryDiff, RegulatoryUpdate } from "../types.ts";
 
 /**
  * The MVP's single real use case (指示書 §14):
@@ -131,3 +131,63 @@ export async function installShoguR8UseCase(
   }
   return { update, revisions, mappings };
 }
+
+export interface ExpectedChange {
+  id: string;
+  description: string;
+  matches(diff: RegulatoryDiff): boolean;
+}
+
+/**
+ * Changes between the R6 and R8 official forms that the developer confirmed
+ * by opening both official files. Used to measure detection recall for this
+ * use case. This is NOT an independent gold standard: a domain reviewer
+ * should extend and confirm it (see docs/regulatory/07-remaining-issues.md).
+ */
+export const SHOGU_R8_EXPECTED_CHANGES: readonly ExpectedChange[] = [
+  {
+    id: "corp-number-item",
+    description: "基本情報入力シートに「法人番号」欄が追加された",
+    matches: (d) => d.kind === "ADD" && d.location.after === "基本情報入力シート!A22" && d.afterText === "法人番号",
+  },
+  {
+    id: "corp-number-rule",
+    description: "法人番号の入力規則（13文字）が追加された",
+    matches: (d) => d.kind === "ADD" && d.location.after === "基本情報入力シート!L22:V22" && /文字数（13）/.test(d.afterText ?? ""),
+  },
+  {
+    id: "kasan-units-meaning",
+    description: "事業所ごとの加算単位数の対象が「処遇改善加算」に変わった（意味の変更のため人が確認）",
+    matches: (d) => d.kind === "UNKNOWN" && d.requiresHumanReview && /特定加算及びベースアップ等加算単位数/.test(d.beforeText ?? "") && /一月あたり処遇改善加算の加算単位数/.test(d.afterText ?? ""),
+  },
+  {
+    id: "total-units-basis",
+    description: "総単位数の見出しが「（処遇改善加算を除く）」に変わった",
+    matches: (d) => d.kind === "MODIFY" && (d.afterText ?? "").includes("一月あたり介護報酬総単位数（処遇改善加算を除く）"),
+  },
+  {
+    id: "confirm-checks",
+    description: "事業所の記入漏れを確認する欄が追加された",
+    matches: (d) => d.kind === "ADD" && (d.afterText ?? "").includes("記入漏れがないことを確認しました"),
+  },
+  {
+    id: "submit-to-label",
+    description: "「加算提出先」の見出しが「提出先」に変わった（人が確認）",
+    matches: (d) => d.requiresHumanReview && (d.beforeText ?? "").includes("加算提出先") && (d.afterText ?? "").trim() === "提出先",
+  },
+  {
+    id: "homecare-rates",
+    description: "訪問介護の加算率（参照表 表１）が見直された（６月以降 Ⅰイ 0.27 など）",
+    matches: (d) => d.serviceTypes.includes("訪問介護") && /交付率一覧/.test(d.location.label) && /0\.27/.test(d.afterText ?? ""),
+  },
+  {
+    id: "service-list",
+    description: "サービス名の選択肢（入力規則）の参照範囲が変わった",
+    matches: (d) => d.kind === "ADD" && d.location.after === "基本情報入力シート!Z40:AB139",
+  },
+  {
+    id: "sheet-2-4-removed",
+    description: "別紙様式2-4（年度内の区分変更）シートが削除された",
+    matches: (d) => d.kind === "DELETE" && d.location.label.startsWith("シート「別紙様式2-4"),
+  },
+];
