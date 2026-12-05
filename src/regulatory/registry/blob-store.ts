@@ -20,7 +20,7 @@ export function blobPathFor(hash: string): string {
   return `sha256/${hash.slice(0, 2)}/${hash.slice(2, 4)}/${hash}`;
 }
 
-function hashFromPath(path: string): string {
+export function hashFromPath(path: string): string {
   const m = /^sha256\/[0-9a-f]{2}\/[0-9a-f]{2}\/([0-9a-f]{64})$/.exec(path);
   if (!m) throw new RegulatoryNotFoundError("blob path is not valid");
   return m[1]!;

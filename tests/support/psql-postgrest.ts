@@ -29,10 +29,14 @@ export interface PsqlPostgrest {
 
 export function psqlPostgrest(databaseUrl: string): PsqlPostgrest {
   const calls: string[] = [];
+  // SQL goes through stdin, not `-c`: one argv string is capped at 128 KiB on
+  // Linux, and request bodies with file contents (base64) are larger.
   const run = (sql: string) =>
-    execFileSync("psql", [databaseUrl, "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-c", `set role service_role; ${sql}`], {
+    execFileSync("psql", [databaseUrl, "-X", "-qAt", "-v", "ON_ERROR_STOP=1"], {
+      input: `set role service_role;\n${sql}\n`,
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
+      maxBuffer: 256 * 1024 * 1024,
     }).trim();
 
   const respond = (status: number, body: unknown) =>
