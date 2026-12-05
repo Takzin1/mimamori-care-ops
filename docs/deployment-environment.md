@@ -151,6 +151,7 @@ Optional features (off by default, ADR 0021):
 |---|---|---|
 | `CARE_OPS_LINE_CHANNEL_ID` | unset | numeric LINE Login channel ID of the field app. When set, bearer tokens whose unverified `iss` is not this project's Supabase Auth issuer are verified with LINE (`line:<userId>` principals); Supabase-issued tokens are still verified only by Supabase Auth. |
 | `CARE_OPS_FRAMEWORK_ENABLED` | `false` | `true` mounts the Framework API under `/api/framework/`. Apply `db/framework_store.sql` and `db/framework_records.sql` first; otherwise those routes answer `503 FRAMEWORK_UNAVAILABLE`. |
+| `CARE_OPS_REGULATORY_ENABLED` | `false` | `true` mounts the REGULATORY PATCH API under `/api/regulatory/` (ADR 0022), with the same Supabase Auth verification and `care_tenant_memberships` roles as the Case API. Apply `db/regulatory_store.sql` first; otherwise those routes answer `503 REGULATORY_UNAVAILABLE`. Official sources and the R6 → R8 use case are loaded with `node scripts/regulatory-fetch.ts --postgrest --install-use-case` (reads `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`); its field mappings stay `確認待ち` until a platform reviewer — an active `supervisor` membership of the tenant `_platform` — verifies them at `/api/regulatory/tenants/_platform/mappings`. |
 
 The parser rejects:
 

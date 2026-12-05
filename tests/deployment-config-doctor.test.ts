@@ -79,6 +79,7 @@ test("deployment validation summary exposes only non-secret metadata", () => {
     maxCommandBodyBytes: 32768,
     lineIdentityEnabled: false,
     frameworkEnabled: false,
+    regulatoryEnabled: false,
   });
 
   assert.equal(

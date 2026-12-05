@@ -24,6 +24,8 @@ export interface CareOpsDeploymentEnvironment {
   lineChannelId: string | null;
   /** Mounts the Framework API under /api/framework/ (ADR 0020 / 0021). */
   frameworkEnabled: boolean;
+  /** Mounts the REGULATORY PATCH API under /api/regulatory/ (ADR 0022). */
+  regulatoryEnabled: boolean;
 }
 
 export type DeploymentEnvironmentInput =
@@ -468,6 +470,11 @@ export function parseCareOpsDeploymentEnvironment(
       optionalFlag(
         input,
         "CARE_OPS_FRAMEWORK_ENABLED",
+      ),
+    regulatoryEnabled:
+      optionalFlag(
+        input,
+        "CARE_OPS_REGULATORY_ENABLED",
       ),
   };
 }

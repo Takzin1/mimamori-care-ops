@@ -57,6 +57,8 @@ export function createCareOpsDeployment(
         config.lineChannelId,
       frameworkEnabled:
         config.frameworkEnabled,
+      regulatoryEnabled:
+        config.regulatoryEnabled,
       fetchImpl:
         options.fetchImpl,
       requestIdFactory:

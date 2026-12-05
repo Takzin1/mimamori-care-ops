@@ -51,6 +51,16 @@ import {
 import {
   PostgrestFrameworkStore,
 } from "../framework/store/postgrest-framework-store.ts";
+import {
+  createRegulatoryModule,
+} from "../regulatory/module.ts";
+import type {
+  RegulatoryHttpApi,
+} from "../regulatory/http/regulatory-http-api.ts";
+import {
+  PostgrestBlobStore,
+  PostgrestRegulatoryStore,
+} from "../regulatory/store/postgrest-regulatory-store.ts";
 
 type FetchLike = (
   input: string | URL,
@@ -74,9 +84,16 @@ export interface SupabaseCareOpsRuntimeOptions {
   lineChannelId?: string | null;
   /** Mounts the Framework API under /api/framework/ (ADR 0020 / 0021). Off by default. */
   frameworkEnabled?: boolean;
+  /**
+   * Mounts the REGULATORY PATCH API under /api/regulatory/ (ADR 0022). Off by
+   * default. Requires db/regulatory_store.sql; platform reviewers are members
+   * of the `_platform` tenant in the same membership directory.
+   */
+  regulatoryEnabled?: boolean;
 }
 
 const FRAMEWORK_PATH_PREFIX = "/api/framework/";
+const REGULATORY_PATH_PREFIX = "/api/regulatory/";
 
 function requiredText(
   value: string,
@@ -126,6 +143,7 @@ function assertRuntimeConfig(
 export class SupabaseCareOpsRuntime {
   readonly #http: CareOpsHttpApi;
   readonly #framework: FrameworkHttpApi | null;
+  readonly #regulatory: RegulatoryHttpApi | null;
 
   constructor(
     options: SupabaseCareOpsRuntimeOptions,
@@ -263,11 +281,53 @@ export class SupabaseCareOpsRuntime {
     } else {
       this.#framework = null;
     }
+
+    if (options.regulatoryEnabled) {
+      // Same Supabase project, service-role RPCs only (db/regulatory_store.sql),
+      // same authenticator and membership directory as the Case API.
+      const postgrest = {
+        baseUrl: options.supabaseUrl,
+        serviceRoleKey:
+          options.serviceRoleKey,
+        fetchImpl: options.fetchImpl,
+        requestTimeoutMs:
+          options.outboundTimeoutMs,
+      };
+      const regulatory =
+        createRegulatoryModule({
+          store:
+            new PostgrestRegulatoryStore(
+              postgrest,
+            ),
+          blobs:
+            new PostgrestBlobStore(
+              postgrest,
+            ),
+          memberships,
+          now: () => new Date(now()),
+        });
+
+      this.#regulatory =
+        regulatory.httpApi(
+          authenticator,
+        );
+    } else {
+      this.#regulatory = null;
+    }
   }
 
   handle(
     request: Request,
   ): Promise<Response> {
+    if (
+      this.#regulatory &&
+      new URL(request.url).pathname.startsWith(
+        REGULATORY_PATH_PREFIX,
+      )
+    ) {
+      return this.#regulatory.handle(request);
+    }
+
     if (
       this.#framework &&
       new URL(request.url).pathname.startsWith(

@@ -13,6 +13,7 @@ export interface CareOpsDeploymentValidationSummary {
   maxCommandBodyBytes: number;
   lineIdentityEnabled: boolean;
   frameworkEnabled: boolean;
+  regulatoryEnabled: boolean;
 }
 
 export function validateCareOpsDeploymentEnvironment(
@@ -42,5 +43,7 @@ export function validateCareOpsDeploymentEnvironment(
       config.lineChannelId !== null,
     frameworkEnabled:
       config.frameworkEnabled,
+    regulatoryEnabled:
+      config.regulatoryEnabled,
   };
 }
